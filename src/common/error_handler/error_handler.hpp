@@ -24,6 +24,7 @@ enum class ErrorSource {
     SOURCE_MAIN_ANTHILL,
     SOURCE_TUI,
     SOURCE_ANT_QUEEN,
+    SOURCE_TUNNEL,
     SOURCE_UNOKNOWN
 };
 

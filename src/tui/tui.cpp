@@ -276,10 +276,10 @@ int main(int argc, char* argv[]) {
                     send_cmd(cmdFd, "ANT_KILL " + std::to_string(number) + "\n");
                 }
                 else if (input == "anthill_expansion") {
-                    send_cmd(cmdFd, "ANTHILL_EXPANSION\n");
+                    kill(getppid(), SIGUSR1);
                 }
                 else if (input == "tunnel_collapse") {
-                    send_cmd(cmdFd, "TUNNEL_COLLAPSE\n");
+                    kill(getppid(), SIGUSR2);
                 }
                 else {
                     terminal_lines.push_back("command not found");

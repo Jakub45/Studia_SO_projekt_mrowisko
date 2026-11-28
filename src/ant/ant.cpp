@@ -3,9 +3,15 @@
 #include <string>
 #include <thread>
 #include <chrono>
+#include <time.h>
+
+#include <sys/socket.h>
+#include <poll.h>
+#include <unistd.h>
+#include <cerrno>
+#include <cstring>
 
 #include "../common/error_handler/error_handler.hpp"
-
 
 #include <signal.h> //sigusr
 
@@ -57,6 +63,7 @@ struct Ant {
     Ant_status ant_status = Ant_status::ANT_BORN;
     std::string ant_id;
     std::string ant_name;
+    bool ant_idle = false;
     int ant_capacity = 10;
     int ant_lifetime = 20;
 };
@@ -93,7 +100,78 @@ void sig_handler2(int sig){
 }
 
 
+void sendMessage(int tunnelFd, const std::string& message) {
+    send(tunnelFd, message.data(), message.size(), 0);
+    cout << message << '\n' << flush;
+}
 
+std::string messageFromTunnel(char buffer[256], std::string& pending, ssize_t bytesRead) {
+    std::string events;
+
+    pending.append(buffer, bytesRead);
+    std::size_t pos;
+
+    while ((pos = pending.find('\n')) != std::string::npos) {
+        std::string event = pending.substr(0, pos);
+        pending.erase(0, pos + 1);
+
+        std::string type = event.substr(0, event.find(' '));
+
+        // --- od tunnel ---
+        if (type == "GO_INSIDE") {
+            //JESZCZE NIC
+        }
+        else if (type == "GO_OUTSIDE") {
+            //JESZCZE NIC
+        }
+        events += event + "\n";
+    }
+
+    return events;
+}
+
+
+
+bool awaiting(int tunnelFd, Ant& ant) {
+    struct pollfd pfd;
+    pfd.fd = tunnelFd;
+    pfd.events = POLLIN;
+
+    while (!stop && ant.ant_idle) {
+        int result = poll(&pfd, 1, 30000);
+
+        if (result == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+            perror("poll");
+            return false;
+        }
+
+        if (result == 0) {
+            continue;
+        }
+        if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) {
+            return false;
+        }
+        if (pfd.revents & POLLIN) {
+            char buffer[256];
+            ssize_t bytesRead = recv(tunnelFd, buffer, sizeof(buffer), 0);
+            if (bytesRead <= 0) {
+                return false;
+            }
+            std::string message(buffer, bytesRead);
+            if (message == "GO_OUTSIDE") {
+                ant.ant_idle = false;
+                return true;
+            }
+            if (message == "GO_INSIDE") {
+                ant.ant_idle = true;
+            }
+        }
+    }
+    return false;
+}
 
 int main(int argc, char* argv[]) {
     //SIGUSR2 konczace proces
@@ -106,7 +184,7 @@ int main(int argc, char* argv[]) {
     std::random_device rd;
     std::mt19937 gen(rd());
 
-    if (argc < 2) {
+    if (argc < 3) {
         //obsluga bledu
         Error(ErrorType::ERROR_ARGUMENT, ErrorSource::SOURCE_ANT, 
         "Blad przekazania argumentow do Ant",errno);
@@ -114,7 +192,9 @@ int main(int argc, char* argv[]) {
     }
 
     Ant ant;
-    ant.ant_id = argv[1];
+    ant.ant_id = std::to_string(std::stoi(argv[1]));
+    int tunnelFd = std::stoi(argv[2]);
+
     ant.ant_name = random_ant_name(gen);
 
     cout << "ANT_BORN " << ant.ant_id << ", " << ant.ant_name << ", rodzi sie!" << '\n' << flush;
@@ -129,8 +209,16 @@ int main(int argc, char* argv[]) {
         }
 
         if (found == 1) {
-            // Komunikat dla procesu nadrzednego przez stdout.
-            cout << "FOOD_FOUND " << ant.ant_name << '\n' << flush;
+            sendMessage(tunnelFd, "FOOD_FOUND " + ant.ant_id);
+            sleep(random_generator(gen, 1, 8));
+            ant.ant_idle = true;
+            sendMessage(tunnelFd, "IDLE " + ant.ant_id);
+            awaiting(tunnelFd, ant);
+
+            if (stop) {
+                break;
+            }
+
             ant.ant_lifetime--;
         }
     }

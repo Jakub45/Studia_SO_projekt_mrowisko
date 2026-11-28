@@ -19,7 +19,7 @@
 
 #include "../common/error_handler/error_handler.hpp"
 
-bool closing = false; //flaga zamykania programu
+
 
 volatile sig_atomic_t running = 1; //globalna flaga running (krolowa)                    SIGUSR1
 volatile sig_atomic_t close_simulation = 0; //globalna flaga close (zamykanie symulacji) SIGUSR2

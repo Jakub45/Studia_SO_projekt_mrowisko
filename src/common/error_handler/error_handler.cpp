@@ -34,6 +34,7 @@ const char* ErrorSourceToString(ErrorSource source)
         case ErrorSource::SOURCE_MAIN_ANTHILL: return "MAIN_ANTHILL";
         case ErrorSource::SOURCE_TUI: return "TUI";
         case ErrorSource::SOURCE_ANT_QUEEN: return "ANT_QUEEN";
+        case ErrorSource::SOURCE_TUNNEL: return "TUNNEL";
         default: return "UNKNOWN";
     }
 }
