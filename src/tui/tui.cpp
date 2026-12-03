@@ -11,43 +11,10 @@
 #include <iostream> //flush
 
 #include <signal.h> //sigusr
-volatile sig_atomic_t close_simulation = 0; //globalna flaga close (zamykanie symulacji) SIGUSR2
 
-void sig_handler1(int sig){
-    return;
-    //pusty
-}
-void sig_handler2(int sig){
-    //SIGUSR2
-    close_simulation = 1;
-}
+#include "tui.hpp"
 
-
-
-//-( Wypisuje ostatnie "rows" linii z historii (starsze sie przewijaja). )-------//
-void draw_lines(WINDOW* w, const std::vector<std::string>& lines, int rows) {
-    int width = getmaxx(w);
-    int start = 0;
-
-    if ((int)lines.size() > rows) {
-        start = (int)lines.size() - rows;
-    }
-
-    for (int i = start; i < (int)lines.size(); i++) {
-        mvwprintw(w, i - start, 0, "%.*s", width, lines[i].c_str());
-    }
-}
-
-void send_cmd(int fd, const std::string& msg) {
-    size_t sent = 0;
-    while (sent < msg.size()) {
-        ssize_t n = write(fd, msg.data() + sent, msg.size() - sent);
-        if (n > 0) sent += n;
-        else if (n == -1 && errno == EINTR) continue;
-        else break;
-    }
-}
-
+volatile sig_atomic_t close_simulation = 0;
 
 //---------------------------------( MAIN )--------------------------------------//
 int main(int argc, char* argv[]) {
@@ -77,6 +44,14 @@ int main(int argc, char* argv[]) {
     initscr();
     raw();
     noecho();
+
+    // Okna maja lacznie 50 wierszy x 122 kolumny. Przy mniejszym terminalu newwin()
+    // zwraca NULL i TUI wychodzilo po cichu (main potem ginal na SIGPIPE).
+    if (LINES < 50 || COLS < 122) {
+        endwin();
+        fprintf(stderr, "Terminal za maly: jest %dx%d, potrzeba min. 122x50 (kolumny x wiersze).\n", COLS, LINES);
+        return 1;
+    }
 
     // Okna glowne: newwin(wysokosc, szerokosc, y, x)
     WINDOW* win_event    = newwin(49, 60, 1, 1);
@@ -114,15 +89,14 @@ int main(int argc, char* argv[]) {
     // Wartosci KINGDOM CONDITION (docelowo beda przychodzic z maina).
     bool queen_alive = true;
     int ant_population = 0;
-    int granary_volume;
-    int food;
-    int eggs;
-    int num_of_tunnels;
+    int granary_volume = 0;   // bez inicjalizacji TUI pokazywalo smieci do pierwszego CONDITION
+    int food = 0;
+    int eggs = 0;
+    int num_of_tunnels = 0;
 
     int number;
 
 
-    
     bool running = true;
     while (running) {
 

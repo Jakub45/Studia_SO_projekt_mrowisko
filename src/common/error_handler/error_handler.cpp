@@ -17,12 +17,15 @@ const char* ErrorTypeToString(ErrorType error)
         case ErrorType::ERROR_FORK: return "ERROR_FORK";
         case ErrorType::ERROR_EXEC: return "ERROR_EXEC";
         case ErrorType::ERROR_WRITE: return "ERROR_WRITE";
+        case ErrorType::ERROR_READ: return "ERROR_READ";
         case ErrorType::ERROR_WAITPID: return "ERROR_WAITPID";
         case ErrorType::ERROR_ARGUMENT: return "ERROR_ARGUMENT";
         case ErrorType::ERROR_PARSE: return "ERROR_PARSE";
         case ErrorType::ERROR_BUFFER_OVERFLOW: return "ERROR_BUFFER_OVERFLOW";
         case ErrorType::ERROR_POLL: return "ERROR_POLL";
         case ErrorType::ERROR_CLOCK: return "ERROR_CLOCK";
+        case ErrorType::ERROR_PGID: return "ERROR_PGID";
+        case ErrorType::ERROR_SOCKET: return "ERROR_SOCKET";
         default: return "ERROR_UNKNOWN";
     }
 }

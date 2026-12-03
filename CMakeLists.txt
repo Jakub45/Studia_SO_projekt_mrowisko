@@ -8,45 +8,56 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(Curses REQUIRED)
 
-# Wspolny kod
+# Katalog z naglowkami
+include_directories(src)
+
+# Wspolny kod dla wszystkich programow
 set(COMMON_SOURCES
-    src/common/environment.cpp
     src/common/error_handler/error_handler.cpp
+    src/common/shared_memory/shared_memory.cpp
 )
 
 # Glowny program mrowiska
-add_executable(mrowisko
+add_executable(anthill
     src/anthill/main_anthill.cpp
+    src/anthill/main_anthill_fun.cpp
     ${COMMON_SOURCES}
 )
 
 # Proces krolowej
 add_executable(ant_queen
     src/ant_queen/ant_queen.cpp
+    src/ant_queen/ant_queen_fun.cpp
     ${COMMON_SOURCES}
 )
 
 # Program pojedynczej mrowki
 add_executable(ant
     src/ant/ant.cpp
+    src/ant/ant_fun.cpp
     ${COMMON_SOURCES}
 )
 
 # Interfejs TUI (ncurses)
 add_executable(tui
     src/tui/tui.cpp
+    src/tui/tui_fun.cpp
     ${COMMON_SOURCES}
 )
 
 target_include_directories(tui PRIVATE ${CURSES_INCLUDE_DIRS})
 target_link_libraries(tui PRIVATE ${CURSES_LIBRARIES})
 
-# Zbudowanie mrowisko buduje tez ant i tui
-add_dependencies(mrowisko ant tui)
+# Zbudowanie mrowiska buduje tez ant i tui
+add_dependencies(anthill ant tui)
 
 # Ostrzezenia kompilatora
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    foreach(target mrowisko ant ant_queen tui)
-        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    foreach(target anthill ant ant_queen tui)
+        target_compile_options(${target} PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+        )
     endforeach()
 endif()

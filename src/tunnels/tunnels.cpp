@@ -1,29 +1,24 @@
 #include <iostream>
 #include <string>
 #include <vector>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
+#include <cstdlib>
+#include <cstdio>
+#include <cerrno>
+#include <ctime>
 
 #include <unistd.h>
 #include <sys/types.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
-#include <cerrno>
-
-#include <ctime>
 
 #include "../common/error_handler/error_handler.hpp"
+#include "tunnels.hpp"
 
-// typy komunikatow wysylanych do mrowek
-const int GO_INSIDE = 1;
-const int GO_OUTSIDE = 2;
-
-//globalna flaga running
+// definicje zmiennych globalnych (deklaracje extern sa w tunnels.hpp)
 bool running = true;
 
-//globalne flagi otwartosci tuneli
 bool tunnel1_open = true;
 bool tunnel2_open = true;
 bool tunnel3_open = true;
@@ -32,67 +27,6 @@ int open_tunnels = 3;
 
 int pending_ants_in = 0;
 int pending_ants_out = 0;
-
-struct Tunnels{
-    bool tunnel_open = 1;
-    bool open_in = 0; //1 = ruch do srodka, 0 ruch na zewnatrz
-    bool tunnel_empty = 0; //0 oznacza pusty, 1 oznacza ze sa mrowki wewnatrz
-    bool move_stop = 0; //okresla czy zatrzymany jest ruch w tunelu dla wchodzacych mrowek
-
-};
-
-struct Wait_Ants {
-    std::vector<pid_t> wait_inside;   // id mrowek czekajacych w srodku
-    std::vector<pid_t> wait_outside;  // id mrowek czekajacych na zewnatrz
-};
-
-// sygnal zawalenia tunelu
-void sig_handler1(int){
-    if ((tunnel1_open + tunnel2_open + tunnel3_open) > 1){
-        int index = rand() % 3;
-        switch (index) {
-            case 0:
-                tunnel1_open = false;
-                open_tunnels--;
-                break;
-
-            case 1:
-                tunnel2_open = false;
-                open_tunnels--;
-                break;
-
-            case 2:
-                tunnel3_open = false;
-                open_tunnels--;
-                break;
-        }
-    }
-    return;
-}
-
-// sygnal zakonczenia procesu
-void sig_handler2(int){
-    running = false;
-    return;
-}
-
-void MessageFromAnt(char buffer[], ssize_t bytesRead, std::string& pending, Wait_Ants& waiting);
-void MessageToAnt(pid_t ant_id, int message_type);
-void MessageFromMain(int fd, int granary_volume);
-
-
-void tunnel1(){
-    return;
-}
-void tunnel2(){
-    return;
-}
-void tunnel3(){
-    return;
-}
-
-
-
 
 
 int main(int argc, char* argv[]){
@@ -141,14 +75,22 @@ int main(int argc, char* argv[]){
         if (ret < 0) {
             continue; // np. przerwane sygnalem
         }
-        MessageFromMain(tunWriteFd, granary_free_space);
-        if (pfd.revents & POLLIN) {
-            ssize_t bytesRead = read(pfd.fd, buffer, sizeof(buffer));
+        // UWAGA: usunieto wolanie MessageFromMain(tunWriteFd, ...) w kazdej iteracji -
+        // main nigdy nie czyta tunnelPipeOut[0], wiec pipe zapelnialby sie
+        // i tunnel zawieszal sie na write().
+        if (pfd.revents & (POLLIN | POLLHUP)) {
+            // stdin tunelu to teraz pipe od main (tunnelPipeIn), main wysyla w nim
+            // kolejne int-y z granary_volume - bierzemy najnowszy.
+            int values[64];
+            ssize_t bytesRead = read(pfd.fd, values, sizeof(values));
             if (bytesRead <= 0) {
                 running = false;
             }
             else {
-                MessageFromAnt(buffer, bytesRead, pending, waiting);
+                int count = static_cast<int>(bytesRead / sizeof(int));
+                if (count > 0) {
+                    granary_free_space = values[count - 1];
+                }
             }
         }
 
@@ -166,7 +108,13 @@ int main(int argc, char* argv[]){
         }
 
         // ant_pending_ratio oznacza stosunek pomiedzy czekajacymi na zewnatrz a wewnatrz
-        ant_pending_ratio = (pending_ants_out / pending_ants_in);
+        // dzielenie int/int przy pending_ants_in == 0 dawalo SIGFPE (i ucinalo ulamki)
+        if (pending_ants_in > 0) {
+            ant_pending_ratio = static_cast<double>(pending_ants_out) / pending_ants_in;
+        }
+        else {
+            ant_pending_ratio = static_cast<double>(pending_ants_out);
+        }
         index = rand() % 3;
 
         if (granary_free_space < 0){ //eawkuacja

@@ -1,4 +1,5 @@
 #pragma once
+#include <cerrno>   // errno (uzywany jako domyslny argument Error)
 
 enum class ErrorType {
     ERROR_OK,
@@ -15,6 +16,8 @@ enum class ErrorType {
     ERROR_BUFFER_OVERFLOW,
     ERROR_POLL,
     ERROR_CLOCK,
+    ERROR_PGID,
+    ERROR_SOCKET,
     ERROR_UNKNOWN
 };
 

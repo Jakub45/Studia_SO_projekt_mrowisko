@@ -4,24 +4,25 @@
 #include <thread>
 #include <chrono>
 #include <time.h>
-
+#include <vector>
 #include <sys/socket.h>
 #include <poll.h>
 #include <unistd.h>
 #include <cerrno>
 #include <cstring>
 
-#include "../common/error_handler/error_handler.hpp"
-
+#include "../common/error_handler/error_handler.hpp" // obsluga bledow
+#include "ant.hpp"
 #include <signal.h> //sigusr
-
-volatile sig_atomic_t stop = 0; //flaga zakonczenia programu (SIGUSR2)
 
 using namespace std;
 using namespace std::this_thread;
 using namespace std::chrono;
 
-std::string ant_names[] = {
+volatile sig_atomic_t stop = 0;
+
+
+std::vector<std::string> ant_names = {
     "Paul", "Josh", "Billy", "John", "Mike", "Alex", "Jack", "Tom",
     "Harry", "Charlie", "Sam", "Ben", "Luke", "Ryan", "Jake", "Matt",
     "Nick", "Chris", "Adam", "David", "James", "Robert", "Kevin", "Brian",
@@ -51,127 +52,6 @@ std::string ant_names[] = {
     "Flash", "RushB", "EcoKing", "BotBarry", "Dusty", "Sneaky", "OneTap", "NoScope",
     "FragBoy", "Critical", "Wrench", "Mrowczyk", "AntMan", "QueenBee", "TinyTank", "Bugsy"
 };
-
-enum class Ant_status {
-    ANT_BORN = 0,
-    ANT_DEAD = 1,
-    FOOD_FOUND = 2,
-};
-
-
-struct Ant {
-    Ant_status ant_status = Ant_status::ANT_BORN;
-    std::string ant_id;
-    std::string ant_name;
-    bool ant_idle = false;
-    int ant_capacity = 10;
-    int ant_lifetime = 20;
-};
-
-int random_generator(std::mt19937& gen, int min, int max) {
-    std::uniform_int_distribution<int> dist(min, max);
-    return dist(gen);
-}
-
-std::string random_ant_name(std::mt19937& gen) {
-    int count = sizeof(ant_names) / sizeof(ant_names[0]);
-    int index = random_generator(gen, 0, count - 1);
-    return ant_names[index];
-}
-
-int ant_foraging(std::mt19937& gen) {
-    int k = random_generator(gen, 1, 4); //losowosc znalezienia
-    int time = random_generator(gen, 3,10); //losowosc czasu szukania
-    struct timespec req = {time, 0};
-    nanosleep(&req, nullptr); //czekaj time sekund (nanosleep pozwala zatrzymac sen w przypadku SIGUSR2)
-    if (!stop){ //sprawdzenie flagi (SIGUSR2)
-        if (k % 4 == 0) {
-            return 1; // znaleziono pozywienie
-        }
-        return 0; // nie znaleziono pozywienia
-    }
-    return 0;
-}
-
-void sig_handler2(int sig){
-    if (sig == SIGUSR2) {
-        stop = 1;
-    }
-}
-
-
-void sendMessage(int tunnelFd, const std::string& message) {
-    send(tunnelFd, message.data(), message.size(), 0);
-    cout << message << '\n' << flush;
-}
-
-std::string messageFromTunnel(char buffer[256], std::string& pending, ssize_t bytesRead) {
-    std::string events;
-
-    pending.append(buffer, bytesRead);
-    std::size_t pos;
-
-    while ((pos = pending.find('\n')) != std::string::npos) {
-        std::string event = pending.substr(0, pos);
-        pending.erase(0, pos + 1);
-
-        std::string type = event.substr(0, event.find(' '));
-
-        // --- od tunnel ---
-        if (type == "GO_INSIDE") {
-            //JESZCZE NIC
-        }
-        else if (type == "GO_OUTSIDE") {
-            //JESZCZE NIC
-        }
-        events += event + "\n";
-    }
-
-    return events;
-}
-
-
-
-bool awaiting(int tunnelFd, Ant& ant) {
-    struct pollfd pfd;
-    pfd.fd = tunnelFd;
-    pfd.events = POLLIN;
-
-    while (!stop && ant.ant_idle) {
-        int result = poll(&pfd, 1, 30000);
-
-        if (result == -1) {
-            if (errno == EINTR) {
-                continue;
-            }
-            perror("poll");
-            return false;
-        }
-
-        if (result == 0) {
-            continue;
-        }
-        if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) {
-            return false;
-        }
-        if (pfd.revents & POLLIN) {
-            char buffer[256];
-            ssize_t bytesRead = recv(tunnelFd, buffer, sizeof(buffer), 0);
-            if (bytesRead <= 0) {
-                return false;
-            }
-            std::string message(buffer, bytesRead);
-            if (message == "GO_OUTSIDE") {
-                ant.ant_idle = false;
-                return true;
-            }
-            if (message == "GO_INSIDE") {
-                ant.ant_idle = true;
-            }
-        }
-    }
-    return false;
-}
 
 int main(int argc, char* argv[]) {
     //SIGUSR2 konczace proces
@@ -209,12 +89,14 @@ int main(int argc, char* argv[]) {
         }
 
         if (found == 1) {
+            cout << "FOOD_FOUND " << ant.ant_name << '\n' << flush;
+            /* //sekcja zwiazana z programem tunnel
             sendMessage(tunnelFd, "FOOD_FOUND " + ant.ant_id);
             sleep(random_generator(gen, 1, 8));
             ant.ant_idle = true;
             sendMessage(tunnelFd, "IDLE " + ant.ant_id);
             awaiting(tunnelFd, ant);
-
+            */
             if (stop) {
                 break;
             }
