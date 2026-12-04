@@ -14,6 +14,7 @@
 #include <cerrno>
 #include <sys/ipc.h> //usuniecie pamieci wspoldzielonej na koncu
 #include <sys/shm.h>
+#include <sys/sem.h> // semafory
 
 #include "../common/error_handler/error_handler.hpp"
 #include "../common/shared_memory/shared_memory.hpp" // klucze do pamieci wspoldzielonej
@@ -25,38 +26,25 @@ bool ants_finished = false;
 bool queen_finished = false;
 bool tui_finished = false;
 
+std::chrono::steady_clock::time_point shutdown_timer_start;
+bool shutdown_timer_started = false;
+
 int *food = nullptr;
 int *eggs = nullptr;
 int *population = nullptr;
-
-const int K = 3000; //zmienione dla testow
-int granary_volume = 10000; //zmienone dla testow
-
-// Usuwa segment pamieci wspoldzielonej o podanym kluczu (po zakonczeniu symulacji).
-static void remove_share_mem(int key) {
-    int shm_id = shmget(key, sizeof(int), 0666);
-    if (shm_id != -1) {
-        shmctl(shm_id, IPC_RMID, NULL);
-    }
-}
+int *granary_volume = nullptr;
 
 //--------------------------( MAIN )------------------------------------//
 int main() {
-    // zmienne
-    int max_population = 1000;
-    int starting_ants = 1000;
-    bool is_queen_alive = 0;
-    int num_of_tun = 3;
-
-
     init_share_mem(&food, 1,SHM_FOOD);
     init_share_mem(&population, 1,SHM_POP);
     init_share_mem(&eggs, 1, SHM_EGGS);
-    // segment z poprzedniego uruchomienia mogl zachowac stare wartosci
+    init_share_mem(&granary_volume, 1, SHM_GRANARY);
+
     *food = 0;
     *population = 0;
     *eggs = 0;
-
+    *granary_volume = STARTING_VOLUME;
 
     //potoki
     int antPipe[2];
@@ -68,7 +56,6 @@ int main() {
     int queenOutPipe[2];
 
     bool running = true;
-    bool tunnel_stopped = false;   // czy tunnel dostal juz SIGUSR2
     int pollResult;
     int laid_seen = 0;   // ile EGG_LAID main juz przetworzyl
     pid_t pgid = 0; // grupa pgid (mrowki)
@@ -199,7 +186,7 @@ int main() {
     std::vector<AntChannel> antChannels;
 
     // Utworzenie poczatkowych procesow mrowek
-    for (int i = 1; i <= starting_ants; ++i) {
+    for (int i = 1; i <= STARTING_ANTS; ++i) {
         int antSocket[2];
 
         if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, antSocket) == -1) {
@@ -240,7 +227,7 @@ int main() {
     */
 
     // Utworzenie procesu krolowej
-    pid_t queenPid = Queen_born(queenPipe[0], queenPipe[1], antPipe[1], antPipe[0], queenOutPipe[0], queenOutPipe[1], pgid);
+    pid_t queenPid = Queen_born(queenPipe[1], antPipe[1], antPipe[0], queenOutPipe[0], queenOutPipe[1], pgid);
     close(queenPipe[0]);
     close(queenOutPipe[1]);   // main tylko czyta od krolowej
         if (queenPid == -1) {
@@ -283,13 +270,6 @@ int main() {
         potoki[2].fd = tuiToMain[0];
         potoki[2].events = POLLIN;
 
-        // Wiadomosc do krolowej
-        if (is_queen_alive) {
-            message_to_queen(*population, granary_volume, *food, max_population, queenPipe[1], laid_seen);
-        }
-
-
-
         do {
             pollResult = poll(potoki, 3, 100);
         } while (pollResult == -1 && errno == EINTR);
@@ -309,25 +289,26 @@ int main() {
                 ++it;
             }
         }
-        
+        bool data_read = false;
+
         for (int i = 0; i < 3; i++) {
             if (potoki[i].revents & POLLIN) {
                 switch (i) {
-                    //wiadomosc od Ant
+                    //wiadomosc od mrowek
                     case 0: {
                         ssize_t bytesReadAnt = read(antPipe[0], bufferAnt, sizeof(bufferAnt) - 1);
                         if (bytesReadAnt > 0) {
+                            data_read = true;
                             messageAnt = messageFromAnt(bufferAnt, pendingAnt, bytesReadAnt, *population, *food);
                         }
                         break;
                     }
-
-
-                    // Wiadomosc od krolowej
+                    //wiadomosc od krolowej
                     case 1: {
                         ssize_t bytesReadQueen = read(queenOutPipe[0], bufferQueen, sizeof(bufferQueen) - 1 );
                         if (bytesReadQueen > 0) {
-                            messageQueen = messageFromQueen(bufferQueen,pendingQueen,bytesReadQueen,*food,*eggs,laid_seen, is_queen_alive);
+                            data_read = true;
+                            messageQueen = messageFromQueen(bufferQueen,pendingQueen,bytesReadQueen,*food,*eggs, is_queen_alive);
                         }
                         break;
                     }
@@ -336,7 +317,7 @@ int main() {
                     case 2: {
                         ssize_t bytesReadTui = read(tuiToMain[0], bufferTui, sizeof(bufferTui) - 1);
                         if (bytesReadTui > 0) {
-                            messageFromTui(bufferTui, pendingTui, bytesReadTui, queenPid,tuiPid, pgid) ;
+                            messageFromTui(bufferTui, pendingTui, bytesReadTui, queenPid, pgid) ;
                         }
                         break;
                     }   
@@ -361,11 +342,6 @@ int main() {
             saveLogs(fileLog, event);
         }
 
-        // Aktualizacja stanu do TUI
-        condition_to_tui(tuiPipe[1], is_queen_alive, *population, granary_volume, *food, *eggs, num_of_tun);
-
-        message_to_tunnel(tunnelPipeIn[1], granary_volume);
-
         if (shutdown_started){
             /*
             if (!tunnel_stopped && TunnelPid > 0) {
@@ -373,7 +349,7 @@ int main() {
                 tunnel_stopped = true;
             }
             */
-            close_simulation(pgid, queenPid, tuiPid, processes);
+            close_simulation(queenPid, tuiPid, processes, data_read);
             if (ants_finished == true){
                 if(queen_finished == true){
                     if (tui_finished == true){
@@ -472,7 +448,13 @@ int main() {
     remove_share_mem(SHM_FOOD);
     remove_share_mem(SHM_POP);
     remove_share_mem(SHM_EGGS);
-
+    remove_share_mem(SHM_GRANARY);
+    
+    //usuwanie semaforow
+    semctl(sem_food, 0, IPC_RMID);
+    semctl(sem_eggs, 0, IPC_RMID);
+    semctl(sem_population, 0, IPC_RMID);
+    semctl(sem_gran_vol, 0, IPC_RMID);
     std::cout << "Wszystkie procesy zakonczone.\n";
     if (fileLog != NULL) {   // fclose(NULL) to crash, gdy nie udalo sie otworzyc logs.log
         fclose(fileLog);

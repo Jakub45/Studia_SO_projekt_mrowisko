@@ -28,23 +28,17 @@
 
 
 
-
-
-
-
-
-
 //--------------------------(funkcje)----------------------------------//
 
 void sig_handler1(int){
-    if (granary_volume == (K * 2)){
+    if (*granary_volume == (MAX_POPULATION * 2)){
         return;
     }
-    else if (granary_volume <= K ){
-        granary_volume = granary_volume * 2;
+    else if (*granary_volume <= MAX_POPULATION ){
+        *granary_volume = *granary_volume * 2;
     }
     else
-        granary_volume = (K * 2);
+        *granary_volume = (MAX_POPULATION * 2);
     return;
 }
 void sig_handler2(int) {
@@ -181,7 +175,7 @@ pid_t StartTunnel(int tunnelPipeOut[2], int tunnelPipeIn[2], const std::vector<A
 
 
 //----------------------(tworzenie procesu krolowej)-------------------//
-pid_t Queen_born(int readFd, int writeFd, int antWriteFd, int antPipeReadFd,int outReadFd, int outWriteFd, pid_t pgid) {
+pid_t Queen_born(int writeFd, int antWriteFd, int antPipeReadFd,int outReadFd, int outWriteFd, pid_t pgid) {
     pid_t pid = fork();
 
     //obsluga bledu
@@ -195,14 +189,13 @@ pid_t Queen_born(int readFd, int writeFd, int antWriteFd, int antPipeReadFd,int 
         close(writeFd);
         close(antPipeReadFd);
         close(outReadFd);
-        std::string fd = std::to_string(readFd);
+
         std::string antFd = std::to_string(antWriteFd);
         std::string outFd = std::to_string(outWriteFd);
         std::string pgidStr = std::to_string(pgid);
         std::string path = ExeDir() + "/ant_queen";
 
-        execl(path.c_str(), "ant_queen",
-            fd.c_str(), antFd.c_str(), outFd.c_str(),
+        execl(path.c_str(), "ant_queen", antFd.c_str(), outFd.c_str(),
             pgidStr.c_str(),
             static_cast<char*>(nullptr));
 
@@ -321,7 +314,7 @@ pid_t StartTui(int readFd, int writeFd, int commandReadFd, int commandWriteFd) {
 }
 
 
-std::string messageFromQueen(char buffer[256], std::string& pending, ssize_t bytesRead, int& food, int& eggs, int& laid_seen, bool& is_queen_alive){
+std::string messageFromQueen(char buffer[256], std::string& pending, ssize_t bytesRead, int& food, int& eggs, bool& is_queen_alive){
     std::string events;
 
     pending.append(buffer, bytesRead);
@@ -337,12 +330,12 @@ std::string messageFromQueen(char buffer[256], std::string& pending, ssize_t byt
             continue;   // nie idzie do TUI ani do logu
         }
         else if (type == "EGG_LAID") {
-            eggs++;
-            laid_seen++;
-            food -= 10;
+            continue;
+            //nic ?
         }
         else if (type == "EGG_HATCHED") {
-            eggs--;
+            continue;
+            //nic ?
         }
         else if (type == "QUEEN_DEAD") {
             is_queen_alive = false;
@@ -370,13 +363,19 @@ std::string messageFromAnt(char buffer[256], std::string& pending, ssize_t bytes
 
         // --- od mrowek ---
         if (type == "ANT_BORN") {
+            P(sem_population);
             population++;
+            V(sem_population);
         }
         else if (type == "ANT_DEAD") {
+            P(sem_population);
             population--;
+            V(sem_population);
         }
         else if (type == "FOOD_FOUND") {
+            P(sem_food);
             food++;
+            V(sem_food);
         }
         // --- od krolowej ---
         else if (type == "ANTS_ALIVE") {
@@ -393,7 +392,7 @@ std::string messageFromAnt(char buffer[256], std::string& pending, ssize_t bytes
 
 
 
-std::string messageFromTui(char buffer[256],std::string& pending, ssize_t bytesRead, pid_t queenPid,pid_t tuiPid, pid_t pgid){
+std::string messageFromTui(char buffer[256],std::string& pending, ssize_t bytesRead, pid_t queenPid, pid_t pgid){
     std::string events;
     
     pending.append(buffer, bytesRead);
@@ -469,78 +468,10 @@ void event_to_tui(int tuiWriteFd, const std::string& event) {
     }
 }
 
-//---------------(funkcja przekazujaca wartosci condition do tui)------------------//
-void condition_to_tui(int tuiWriteFd, int queen, int pop,
-                 int gran, int food, int eggs, int tun) {
-    std::string message =
-        "CONDITION " + 
-        std::to_string(queen) + " " +
-        std::to_string(pop) + " " +
-        std::to_string(gran) + " " +
-        std::to_string(food) + " " +
-        std::to_string(eggs) + " " +
-        std::to_string(tun) + "\n";
+void close_simulation(pid_t queenPid, pid_t tuiPid, std::vector<pid_t> processes, bool data_read){
+    // czy wszystko skonczylo sie juz w poprzedniej iteracji
+    bool was_done = ants_finished && queen_finished;
 
-    std::size_t sent = 0;
-
-    while (sent < message.size()) {
-        ssize_t bytesWritten = write(
-            tuiWriteFd,
-            message.data() + sent,
-            message.size() - sent
-        );
-
-        if (bytesWritten > 0) {
-            sent += static_cast<std::size_t>(bytesWritten);
-        } 
-        else if (bytesWritten == -1 && errno == EINTR) {
-            continue;
-        } 
-        else {
-            //obsluga bledu
-            Error(ErrorType::ERROR_WRITE, ErrorSource::SOURCE_MAIN_ANTHILL,
-            "Blad wysylania danych condition do TUI",errno);
-            break;
-        }
-    }
-}
-
-void message_to_queen(int population, int granary_volume,
-                      int food, int max_population, int queenWriteFd, int laid_seen) {
-
-    std::string message =
-        std::to_string(population) + " " +
-        std::to_string(granary_volume) + " " +
-        std::to_string(food) + " " +
-        std::to_string(max_population) + " " +
-        std::to_string(laid_seen) + "\n";
-    size_t sent = 0;
-
-    while (sent < message.size()) {
-        ssize_t bytes = write(
-            queenWriteFd,
-            message.data() + sent,
-            message.size() - sent
-        );
-
-        if (bytes > 0) {
-            sent += bytes;
-        }
-        else if (bytes == -1 && errno == EINTR) {
-            continue;
-        }
-
-        else {
-            //obsluga bledu
-            Error(ErrorType::ERROR_WRITE, ErrorSource::SOURCE_MAIN_ANTHILL,
-            "Blad wysylania danych do procesu queen",errno);
-            break;
-        }
-    }
-}
-
-
-void close_simulation(pid_t pgid, pid_t queenPid, pid_t tuiPid,std::vector<pid_t> processes ){
     // Sprawdzanie mrówek
     if (!ants_finished) {
         bool all_finished = true;
@@ -566,8 +497,8 @@ void close_simulation(pid_t pgid, pid_t queenPid, pid_t tuiPid,std::vector<pid_t
         }
     }
 
-    // Gdy mrówki i królowa zakończyły pracę
-    if (ants_finished && queen_finished && !tui_finished) {
+    // TUI dostaje sygnal dopiero, gdy potoki zostaly oproznione
+    if (ants_finished && queen_finished && !tui_finished && was_done && !data_read) {
         kill(tuiPid, SIGUSR2);
         tui_finished = true;
     }

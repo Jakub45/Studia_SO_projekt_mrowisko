@@ -28,12 +28,10 @@ void sig_handler1(int){running = 0;}
 void sig_handler2(int){close_simulation = 1;}
 
 EggData egg_incubator(int x) {
-    struct timespec ts;
     EggData egg;
     egg.id = x;
     egg.is_active = true;
     clock_gettime(CLOCK_MONOTONIC, &egg.birth_time);
-
     return egg;
 }
 
@@ -84,85 +82,6 @@ pid_t Ant_born(int i, int antWriteFd, pid_t pgid) {
     return pid;
 }
 
-
-
-
-
-                 
-// Czyta z deskryptora jedna linie (do '\n') do tablicy line.
-// buffer + buf_len przechowuja niepelne dane miedzy wywolaniami.
-// Zwraca: 1 = odebrano linie, 0 = EOF, -1 = blad
-int read_line(int fd, char* buffer, int* buf_len, char* line, int line_size) {
-    while (1) {
-        // sprawdz, czy w buforze jest juz cala linia
-        char* nl = (char*)memchr(buffer, '\n', *buf_len);
-        if (nl != NULL) {
-            int len = nl - buffer;
-            if (len >= line_size) {
-                len = line_size - 1;
-            }
-            memcpy(line, buffer, len);
-            line[len] = '\0';
-
-            // usun przetworzona linie z bufora
-            int rest = *buf_len - (nl - buffer) - 1;
-            memmove(buffer, nl + 1, rest);
-            *buf_len = rest;
-            return 1;
-        }
-
-        if (*buf_len >= MSG_BUF_SIZE) {
-            *buf_len = 0;   // bufor pelny bez '\n' - odrzuc smieci
-            Error(ErrorType::ERROR_BUFFER_OVERFLOW, ErrorSource::SOURCE_ANT_QUEEN, 
-            "Przepelnienie bufora podczas odbierania danych. Program dalej dziala", 0);
-        }
-
-        ssize_t bytes = read(fd, buffer + *buf_len, MSG_BUF_SIZE - *buf_len);
-
-        if (bytes > 0) {
-            *buf_len += bytes;
-        }
-        else if (bytes == 0) {
-            return 0;   // EOF
-        }
-        else if (errno == EINTR) {
-            if (!running) {
-                return -2; // przerwano odczyt przez sygnał
-            }
-            continue;
-        }
-        else {
-            //obsluga bledu
-            Error(ErrorType::ERROR_READ, ErrorSource::SOURCE_ANT_QUEEN, 
-            "Blad odczytu danych z potoku", errno);
-            return -1;
-        }
-    }
-}
-
-// Rozbija linie na tokeny i zamienia je na liczby przez atoi.
-// Zwraca 1 jesli udalo sie odczytac wszystkie 4 wartosci, inaczej 0.
-int parse_message(char* line, int* population, int* granary_volume,
-                  int* food, int* max_population, int* laid_seen) {
-    int* targets[5] = { population, granary_volume, food, max_population, laid_seen };
-
-    char* token = strtok(line, " ");
-    for (int i = 0; i < 5; i++) {
-        if (token == NULL) {
-            Error(ErrorType::ERROR_PARSE, ErrorSource::SOURCE_ANT_QUEEN,
-            "Za malo wartosci w odebranym komunikacie", 0);
-            return 0;
-        }
-        *targets[i] = atoi(token);
-        token = strtok(NULL, " ");
-    }
-    return 1;
-}
-
-
-
-
-
 bool egg_ready(EggData egg, int incubation_time) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) == -1) {
@@ -203,22 +122,6 @@ void send_to_anthill(int fd, const char* text) {
     }
 }
 
-
-void init_share_mem(int **variable,int key){
-    int shm_id = shmget(key, sizeof(int), 0666);
-
-    if (shm_id == -1) {
-        perror("shmget");
-        exit(1);
-    }
-
-    *variable = (int *)shmat(shm_id, NULL, 0);
-
-    if (*variable == (void *)-1) {
-        perror("shmat");
-        exit(1);
-    }
-}
 
 // Zwraca katalog, w ktorym lezy uruchomiony program
 std::string ExeDir() {

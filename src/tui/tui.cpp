@@ -13,8 +13,16 @@
 #include <signal.h> //sigusr
 
 #include "tui.hpp"
+#include "../common/error_handler/error_handler.hpp"
+#include "../common/shared_memory/shared_memory.hpp" // klucze do pamieci wspoldzielonej
 
 volatile sig_atomic_t close_simulation = 0;
+
+
+int *food = nullptr;
+int *eggs = nullptr;
+int *population = nullptr;
+int *granary_volume = nullptr;
 
 //---------------------------------( MAIN )--------------------------------------//
 int main(int argc, char* argv[]) {
@@ -22,6 +30,12 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     
+    //pamiec wspoldzielona
+    init_share_mem(&food, 0,SHM_FOOD);
+    init_share_mem(&population, 0,SHM_POP);
+    init_share_mem(&eggs, 0, SHM_EGGS);
+    init_share_mem(&granary_volume, 0, SHM_GRANARY);
+
     //SIGUSR1 i SIGUSR2
     struct sigaction sig1 = {0};
     struct sigaction sig2 = {0};
@@ -86,17 +100,8 @@ int main(int argc, char* argv[]) {
     std::vector<std::string> terminal_lines;   // historia okna TERMINAL
     std::string input;                         // wpisywany tekst
 
-    // Wartosci KINGDOM CONDITION (docelowo beda przychodzic z maina).
-    bool queen_alive = true;
-    int ant_population = 0;
-    int granary_volume = 0;   // bez inicjalizacji TUI pokazywalo smieci do pierwszego CONDITION
-    int food = 0;
-    int eggs = 0;
-    int num_of_tunnels = 0;
 
     int number;
-
-
     bool running = true;
     while (running) {
 
@@ -135,19 +140,7 @@ int main(int argc, char* argv[]) {
                 data[sizeof(data) - 1] = '\0';
 
                 char* token = strtok(data, " ");
-                if (token != NULL) queen_alive = atoi(token);
-
-                token = strtok(NULL, " ");
-                if (token != NULL) ant_population = atoi(token);
-
-                token = strtok(NULL, " ");
-                if (token != NULL) granary_volume = atoi(token);
-
-                token = strtok(NULL, " ");
-                if (token != NULL) food = atoi(token);
-
-                token = strtok(NULL, " ");
-                if (token != NULL) eggs = atoi(token);
+                if (token != NULL) is_queen_alive = atoi(token);
 
                 token = strtok(NULL, " ");
                 if (token != NULL) num_of_tunnels = atoi(token);
@@ -190,11 +183,11 @@ int main(int argc, char* argv[]) {
         );
 
         // KINGDOM CONDITION
-        mvwprintw(kingdom_text, 0, 0, "IS QUEEN ALIVE = %s",  queen_alive ? "true" : "false");
-        mvwprintw(kingdom_text, 1, 0, "ANT POPULATION = %d",  ant_population);
-        mvwprintw(kingdom_text, 2, 0, "GRANARY VOLUME = %d",  granary_volume);
-        mvwprintw(kingdom_text, 3, 0, "FOOD = %d",            food);
-        mvwprintw(kingdom_text, 4, 0, "EGGS = %d",            eggs);
+        mvwprintw(kingdom_text, 0, 0, "IS QUEEN ALIVE = %s",  is_queen_alive ? "true" : "false");
+        mvwprintw(kingdom_text, 1, 0, "ANT POPULATION = %d",  *population);
+        mvwprintw(kingdom_text, 2, 0, "GRANARY VOLUME = %d",  *granary_volume);
+        mvwprintw(kingdom_text, 3, 0, "FOOD = %d",            *food);
+        mvwprintw(kingdom_text, 4, 0, "EGGS = %d",            *eggs);
         mvwprintw(kingdom_text, 5, 0, "NUM OF TUNNELS = %d",  num_of_tunnels);
 
         // TERMINAL: historia + linia wpisywania w ostatnim wierszu.
