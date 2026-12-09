@@ -18,12 +18,6 @@
 
 volatile sig_atomic_t close_simulation = 0;
 
-
-int *food = nullptr;
-int *eggs = nullptr;
-int *population = nullptr;
-int *granary_volume = nullptr;
-
 //---------------------------------( MAIN )--------------------------------------//
 int main(int argc, char* argv[]) {
     if (argc < 3) {
@@ -31,14 +25,15 @@ int main(int argc, char* argv[]) {
     }
     
     //pamiec wspoldzielona
-    init_share_mem(&food, 0,SHM_FOOD);
-    init_share_mem(&population, 0,SHM_POP);
+    init_share_mem(&food, 0, SHM_FOOD);
+    init_share_mem(&population, 0, SHM_POP);
     init_share_mem(&eggs, 0, SHM_EGGS);
     init_share_mem(&granary_volume, 0, SHM_GRANARY);
+    init_share_mem(&is_queen_alive, 0, SHM_QUEEN_ALIVE);
 
     //SIGUSR1 i SIGUSR2
-    struct sigaction sig1 = {0};
-    struct sigaction sig2 = {0};
+    struct sigaction sig1 = {};
+    struct sigaction sig2 = {};
     sig1.sa_handler = sig_handler1;
     sig2.sa_handler = sig_handler2;
     sigemptyset(&sig1.sa_mask);
@@ -134,17 +129,6 @@ int main(int argc, char* argv[]) {
             if (type == "EVENT") {
                 events.push_back(payload);
             }
-            else if (type == "CONDITION") {
-                char data[256];
-                strncpy(data, payload.c_str(), sizeof(data) - 1);
-                data[sizeof(data) - 1] = '\0';
-
-                char* token = strtok(data, " ");
-                if (token != NULL) is_queen_alive = atoi(token);
-
-                token = strtok(NULL, " ");
-                if (token != NULL) num_of_tunnels = atoi(token);
-            }
             else {
                 terminal_lines.push_back(type + ": command not found");
             }
@@ -183,7 +167,7 @@ int main(int argc, char* argv[]) {
         );
 
         // KINGDOM CONDITION
-        mvwprintw(kingdom_text, 0, 0, "IS QUEEN ALIVE = %s",  is_queen_alive ? "true" : "false");
+        mvwprintw(kingdom_text, 0, 0, "IS QUEEN ALIVE = %s",  *is_queen_alive ? "true" : "false");
         mvwprintw(kingdom_text, 1, 0, "ANT POPULATION = %d",  *population);
         mvwprintw(kingdom_text, 2, 0, "GRANARY VOLUME = %d",  *granary_volume);
         mvwprintw(kingdom_text, 3, 0, "FOOD = %d",            *food);

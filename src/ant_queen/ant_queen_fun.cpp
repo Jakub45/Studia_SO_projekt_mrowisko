@@ -98,31 +98,6 @@ bool egg_ready(EggData egg, int incubation_time) {
 }
 
 
-
-
-
-void send_to_anthill(int fd, const char* text) {
-    size_t len = strlen(text);
-    size_t sent = 0;
-
-    while (sent < len) {
-        ssize_t bytes = write(fd, text + sent, len - sent);
-
-        if (bytes > 0) {
-            sent += bytes;
-        }
-        else if (bytes == -1 && errno == EINTR) {
-            continue;
-        }
-        else {
-            Error(ErrorType::ERROR_WRITE, ErrorSource::SOURCE_ANT_QUEEN,
-                "Blad wysylania danych do main", bytes == -1 ? errno : 0);
-            return;
-        }
-    }
-}
-
-
 // Zwraca katalog, w ktorym lezy uruchomiony program
 std::string ExeDir() {
     char path[PATH_MAX];

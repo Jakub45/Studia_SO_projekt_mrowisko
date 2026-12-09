@@ -11,7 +11,12 @@
 #include "shared_memory.hpp"
 
 int num_of_tunnels = 3;
-bool is_queen_alive = true;
+int *food = nullptr;
+int *eggs = nullptr;
+int *population = nullptr;
+int *granary_volume = nullptr;
+int *is_queen_alive = nullptr;
+
 
 int sem_food;
 int sem_eggs;

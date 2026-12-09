@@ -17,23 +17,22 @@
 volatile sig_atomic_t running = 1;
 volatile sig_atomic_t close_simulation = 0;
 
-int *food = nullptr;
-int *eggs = nullptr;
-int *population = nullptr;
-int *granary_volume = nullptr;
-
 int main(int argc, char* argv[]) {
-    if (argc < 4) {
-        Error(ErrorType::ERROR_ARGUMENT, ErrorSource::SOURCE_ANT_QUEEN,
-        "Blad przekazywanych danych z main do Ant_Queen",errno);
-        return 1;
-    }
-
     //pamiec wspoldzielona
     init_share_mem(&food, 0,SHM_FOOD);
     init_share_mem(&population, 0,SHM_POP);
     init_share_mem(&eggs, 0, SHM_EGGS);
     init_share_mem(&granary_volume, 0, SHM_GRANARY);
+    init_share_mem(&is_queen_alive, 0, SHM_QUEEN_ALIVE);
+
+    if (argc < 3) {
+        Error(ErrorType::ERROR_ARGUMENT, ErrorSource::SOURCE_ANT_QUEEN,
+        "Blad przekazywanych danych z main do Ant_Queen",errno);
+        *is_queen_alive = 0;
+        return 1;
+    }
+
+
 
     //SIGUSR1
     struct sigaction sig1 = {};
@@ -48,8 +47,8 @@ int main(int argc, char* argv[]) {
     sigaction(SIGUSR2, &sig2, NULL);
 
     int antWriteFd  = atoi(argv[1]);      // tylko dla Ant_born (stdout mrowek)
-    int outWriteFd  = atoi(argv[2]);      // komunikaty krolowej do main
-    pid_t pgid = atoi(argv[3]);           //grupa mrowek
+
+    pid_t pgid = atoi(argv[2]);           //grupa mrowek
 
     int num_of_egg = 11;
 
@@ -58,7 +57,7 @@ int main(int argc, char* argv[]) {
 
     //glowna petla programu
     while (running) {
-        if(close_simulation == 1){
+        if(*is_queen_alive == 0 || close_simulation == 1){
             running = false;
             break;
         }
@@ -102,8 +101,6 @@ int main(int argc, char* argv[]) {
                 P(sem_eggs);
                 (*eggs)++;
                 V(sem_eggs);
-
-                send_to_anthill(outWriteFd, "EGG_LAID\n");
             }
         }
 
@@ -113,12 +110,11 @@ int main(int argc, char* argv[]) {
             if (egg_ready(egg_data[i], 5)) { //zmiana z 30 sekund na 5 sekund
                 pid_t antPid = Ant_born(egg_data[i].id, antWriteFd, pgid);
                 P(sem_eggs);
-                eggs--;
+                (*eggs)--;;
                 V(sem_eggs);
                 if (antPid != -1) {
                     setpgid(antPid, pgid); //przy bledzie fork nie wolno wolac setpgid(-1, ...)
                     egg_data.erase(egg_data.begin() + i);
-                    send_to_anthill(outWriteFd, "EGG_HATCHED\n");
                 }
                 else {
                     i++;
@@ -140,9 +136,7 @@ int main(int argc, char* argv[]) {
                 "Blad waitpid czyszczacy procesy mrowek", errno );
         }   
     }
-    
 
-    send_to_anthill(outWriteFd, "QUEEN_DEAD\n");
-    is_queen_alive = false;
+    *is_queen_alive = 0;
     return 0;
 }

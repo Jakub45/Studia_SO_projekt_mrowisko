@@ -4,7 +4,8 @@
 #define SHM_EGGS        1235
 #define SHM_POP         1236
 #define SHM_GRANARY     1237
-//pojebnosc bufora
+#define SHM_QUEEN_ALIVE 1238
+//pojemnosc bufora
 #define MSG_BUF_SIZE    256
 //zmienne statyczne
 #define MAX_POPULATION  2000
@@ -12,7 +13,11 @@
 #define STARTING_ANTS   500
 
 extern int num_of_tunnels;
-extern bool is_queen_alive;
+extern int *food;
+extern int *eggs;
+extern int *population;
+extern int *granary_volume;
+extern int *is_queen_alive;
 
 //semafory
 extern int sem_food;

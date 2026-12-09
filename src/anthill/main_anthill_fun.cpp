@@ -175,7 +175,7 @@ pid_t StartTunnel(int tunnelPipeOut[2], int tunnelPipeIn[2], const std::vector<A
 
 
 //----------------------(tworzenie procesu krolowej)-------------------//
-pid_t Queen_born(int writeFd, int antWriteFd, int antPipeReadFd,int outReadFd, int outWriteFd, pid_t pgid) {
+pid_t Queen_born(int antWriteFd, int antPipeReadFd,pid_t pgid) {
     pid_t pid = fork();
 
     //obsluga bledu
@@ -186,24 +186,17 @@ pid_t Queen_born(int writeFd, int antWriteFd, int antPipeReadFd,int outReadFd, i
     }
 
     if (pid == 0) {
-        close(writeFd);
         close(antPipeReadFd);
-        close(outReadFd);
 
         std::string antFd = std::to_string(antWriteFd);
-        std::string outFd = std::to_string(outWriteFd);
         std::string pgidStr = std::to_string(pgid);
         std::string path = ExeDir() + "/ant_queen";
 
-        execl(path.c_str(), "ant_queen", antFd.c_str(), outFd.c_str(),
-            pgidStr.c_str(),
-            static_cast<char*>(nullptr));
-
+        execl(path.c_str(), "ant_queen", antFd.c_str(), pgidStr.c_str(), static_cast<char*>(nullptr));
         Error(ErrorType::ERROR_EXEC, ErrorSource::SOURCE_MAIN_ANTHILL,
         "Blad uruchomienia ant_queen",errno);
         _exit(1);
     }
-
     return pid;
 }
 
@@ -313,42 +306,6 @@ pid_t StartTui(int readFd, int writeFd, int commandReadFd, int commandWriteFd) {
     return pid;
 }
 
-
-std::string messageFromQueen(char buffer[256], std::string& pending, ssize_t bytesRead, int& food, int& eggs, bool& is_queen_alive){
-    std::string events;
-
-    pending.append(buffer, bytesRead);
-    std::size_t pos;
-
-    while ((pos = pending.find('\n')) != std::string::npos) {
-        std::string event = pending.substr(0, pos);
-        pending.erase(0, pos + 1);
-
-        std::string type = event.substr(0, event.find(' '));
-
-        if (type == "QUEEN_ALIVE") {
-            continue;   // nie idzie do TUI ani do logu
-        }
-        else if (type == "EGG_LAID") {
-            continue;
-            //nic ?
-        }
-        else if (type == "EGG_HATCHED") {
-            continue;
-            //nic ?
-        }
-        else if (type == "QUEEN_DEAD") {
-            is_queen_alive = false;
-        }
-        events += event + "\n";
-    }
-
-    return events;
-}
-
-
-
-
 std::string messageFromAnt(char buffer[256], std::string& pending, ssize_t bytesRead, int& population, int& food) {
     std::string events;
 
@@ -407,17 +364,29 @@ std::string messageFromTui(char buffer[256],std::string& pending, ssize_t bytesR
 
         
         if (typeTui == "QUIT") {
-            //zatrzymanie symulacji zapoczatkowane sygnalem sigusr2 do procesow potomnych ant_queen i tui
-            kill(-pgid, SIGUSR2); //sygnal zakonczenia pracy dla wszystkich procesow z grupy pgid (mrowki)
-            if (kill(queenPid, SIGUSR2) == -1) { 
-                perror("kill SIGUSR2");
+
+            // Zatrzymaj grupę mrówek, ale tylko jeśli PGID jest poprawny.
+            if (pgid > 0 && pgid != getpgrp()) {
+                if (kill(-pgid, SIGUSR2) == -1 && errno != ESRCH) {
+                    perror("kill ant group");
+                }
             }
+
+            // Królowa może już nie istnieć.
+            if (queenPid > 0) {
+                if (kill(queenPid, SIGUSR2) == -1 && errno != ESRCH) {
+                    perror("kill queen");
+                }
+            }
+
             shutdown_started = true;
         }
         else if (typeTui == "QUEEN_KILL") {
-            //sigusr1 dla ant_queen oznacza zatrzymanie procesu ant_queen
-            if (kill(queenPid, SIGUSR1) == -1) { 
-                perror("kill SIGUSR1");
+
+            if (queenPid > 0) {
+                if (kill(queenPid, SIGUSR1) == -1 && errno != ESRCH) {
+                    perror("kill SIGUSR1");
+                }
             }
         }
         else if (typeTui == "ANT_KILL") {

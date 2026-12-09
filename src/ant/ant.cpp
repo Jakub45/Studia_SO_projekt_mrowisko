@@ -55,7 +55,7 @@ std::vector<std::string> ant_names = {
 
 int main(int argc, char* argv[]) {
     //SIGUSR2 konczace proces
-    struct sigaction sig2 = {0};
+    struct sigaction sig2 = {};
     sig2.sa_handler = sig_handler2;
     sigemptyset(&sig2.sa_mask);
     sigaction(SIGUSR2, &sig2, NULL);

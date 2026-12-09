@@ -13,12 +13,6 @@ extern bool ants_finished;
 extern bool queen_finished;
 extern bool tui_finished;
 
-//zmienne pamieci wspoldzielonej z innymi programami
-extern int *food; 
-extern int *eggs;
-extern int *population;
-extern int *granary_volume; //zmienna globalna granary_volume (aktualna pojemnosc spichlerza)
-
 struct AntChannel {
     int id;
     pid_t pid;
@@ -28,7 +22,7 @@ struct AntChannel {
 std::string ExeDir();
 int CreatePipe(int (&pipeFd)[2]);
 pid_t StartTunnel(int tunnelPipeOut[2], int tunnelPipeIn[2], const std::vector<AntChannel>& ants);
-pid_t Queen_born(int writeFd, int antWriteFd, int antPipeReadFd, int outReadFd, int outWriteFd, pid_t pgid);
+pid_t Queen_born(int antWriteFd, int antPipeReadFd,pid_t pgid);
 pid_t Ant_born(int i, int antPipe[2],int antSocket[2],pid_t pgid);
 pid_t StartTui(int readFd, int writeFd, int commandReadFd, int commandWriteFd);
 
@@ -43,7 +37,6 @@ void message_to_tunnel(int tunWriteFd, int granary_volume);
 
 void close_simulation(pid_t queenPid, pid_t tuiPid, std::vector<pid_t> processes, bool data_read);
 
-std::string messageFromQueen(char buffer[256], std::string& pending, ssize_t bytesRead, int& food, int& eggs, bool& is_queen_alive);
 std::string messageFromAnt(char buffer[256], std::string& pending, ssize_t bytesRead, int& population, int& food);
 std::string messageFromTui(char buffer[256],std::string& pending, ssize_t bytesRead, pid_t queenPid, pid_t pgid);
 

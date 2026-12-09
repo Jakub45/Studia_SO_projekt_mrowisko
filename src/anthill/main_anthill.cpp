@@ -29,22 +29,19 @@ bool tui_finished = false;
 std::chrono::steady_clock::time_point shutdown_timer_start;
 bool shutdown_timer_started = false;
 
-int *food = nullptr;
-int *eggs = nullptr;
-int *population = nullptr;
-int *granary_volume = nullptr;
-
 //--------------------------( MAIN )------------------------------------//
 int main() {
     init_share_mem(&food, 1,SHM_FOOD);
     init_share_mem(&population, 1,SHM_POP);
     init_share_mem(&eggs, 1, SHM_EGGS);
     init_share_mem(&granary_volume, 1, SHM_GRANARY);
+    init_share_mem(&is_queen_alive, 1, SHM_QUEEN_ALIVE);
 
     *food = 0;
     *population = 0;
     *eggs = 0;
     *granary_volume = STARTING_VOLUME;
+    *is_queen_alive = 0;
 
     //potoki
     int antPipe[2];
@@ -52,12 +49,9 @@ int main() {
     int tuiToMain[2];
     int tunnelPipeIn[2];
     int tunnelPipeOut[2];
-    int queenPipe[2];
-    int queenOutPipe[2];
 
     bool running = true;
     int pollResult;
-    int laid_seen = 0;   // ile EGG_LAID main juz przetworzyl
     pid_t pgid = 0; // grupa pgid (mrowki)
 
     //SIGUSR1 i SIGUSR2
@@ -104,33 +98,7 @@ int main() {
         close(tuiPipe[1]);
         return -1;
     }
-    // Utworzenie potoku do Queen
-    //obsluga bledu
-    if (CreatePipe(queenPipe) != 0) {
-        close(tuiToMain[0]);
-        close(tuiToMain[1]);
-        close(antPipe[0]);
-        close(antPipe[1]);
-        close(tuiPipe[0]);
-        close(tuiPipe[1]);
-        return -1;
-    }
-    if (CreatePipe(queenOutPipe) != 0) {
-        close(queenPipe[0]);
-        close(queenPipe[1]);
-        close(tuiToMain[0]);
-        close(tuiToMain[1]);
-        close(antPipe[0]);
-        close(antPipe[1]);
-        close(tuiPipe[0]);
-        close(tuiPipe[1]);
-        return -1;
-    }
     if (CreatePipe(tunnelPipeIn) != 0){
-        close(queenPipe[0]);
-        close(queenPipe[1]);
-        close(queenOutPipe[0]);
-        close(queenOutPipe[1]);
         close(tuiToMain[0]);
         close(tuiToMain[1]);
         close(antPipe[0]);
@@ -142,10 +110,6 @@ int main() {
     if (CreatePipe(tunnelPipeOut) != 0){
         close(tunnelPipeIn[0]);
         close(tunnelPipeIn[1]);
-        close(queenPipe[0]);
-        close(queenPipe[1]);
-        close(queenOutPipe[0]);
-        close(queenOutPipe[1]);
         close(tuiToMain[0]);
         close(tuiToMain[1]);
         close(antPipe[0]);
@@ -227,17 +191,12 @@ int main() {
     */
 
     // Utworzenie procesu krolowej
-    pid_t queenPid = Queen_born(queenPipe[1], antPipe[1], antPipe[0], queenOutPipe[0], queenOutPipe[1], pgid);
-    close(queenPipe[0]);
-    close(queenOutPipe[1]);   // main tylko czyta od krolowej
-        if (queenPid == -1) {
-        // Blad juz zalogowany w Queen_born. Dawniej tu zamykano antPipe i tuiPipe
-        // (oraz po raz drugi queenPipe[0] i tuiPipe[0]), a petla glowna dalej z nich
-        // korzystala - symulacja zostaje, tylko bez krolowej.
-        is_queen_alive = false;
+    pid_t queenPid = Queen_born(antPipe[1], antPipe[0], pgid);
+    if (queenPid == -1) {
+        *is_queen_alive = 0;
     }
     else{
-        is_queen_alive = true;
+        *is_queen_alive = 1;
     }
 
     // main nie zapisuje bezposrednio do antPipe
@@ -245,11 +204,9 @@ int main() {
 
     //bufory
     char bufferAnt[256];
-    char bufferQueen[256];
     char bufferTui[256];
     
     std::string pendingAnt;
-    std::string pendingQueen;
     std::string pendingTui;
     std::string pendingEnvironment;
 
@@ -257,21 +214,17 @@ int main() {
     while (running) {
 
         std::string messageAnt;
-        std::string messageQueen;
 
-        struct pollfd potoki[3];
+        struct pollfd potoki[2];
 
         potoki[0].fd = antPipe[0];
         potoki[0].events = POLLIN;
 
-        potoki[1].fd = queenOutPipe[0];
+        potoki[1].fd = tuiToMain[0];
         potoki[1].events = POLLIN;
 
-        potoki[2].fd = tuiToMain[0];
-        potoki[2].events = POLLIN;
-
         do {
-            pollResult = poll(potoki, 3, 100);
+            pollResult = poll(potoki, 2, 100);
         } while (pollResult == -1 && errno == EINTR);
 
         if (pollResult == -1) {
@@ -289,9 +242,21 @@ int main() {
                 ++it;
             }
         }
+        //sprawdzenie, czy krolowa zakonczyla proces
+        if (queenPid > 0) {
+            int status;
+            pid_t result = waitpid(queenPid, &status, WNOHANG);
+
+            if (result == queenPid) {
+                *is_queen_alive = 0;
+                queen_finished = true;
+                queenPid = -1;
+            }
+        }
+
         bool data_read = false;
 
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 2; i++) {
             if (potoki[i].revents & POLLIN) {
                 switch (i) {
                     //wiadomosc od mrowek
@@ -303,18 +268,8 @@ int main() {
                         }
                         break;
                     }
-                    //wiadomosc od krolowej
-                    case 1: {
-                        ssize_t bytesReadQueen = read(queenOutPipe[0], bufferQueen, sizeof(bufferQueen) - 1 );
-                        if (bytesReadQueen > 0) {
-                            data_read = true;
-                            messageQueen = messageFromQueen(bufferQueen,pendingQueen,bytesReadQueen,*food,*eggs, is_queen_alive);
-                        }
-                        break;
-                    }
-
                     // wiadomosc od TUI
-                    case 2: {
+                    case 1: {
                         ssize_t bytesReadTui = read(tuiToMain[0], bufferTui, sizeof(bufferTui) - 1);
                         if (bytesReadTui > 0) {
                             messageFromTui(bufferTui, pendingTui, bytesReadTui, queenPid, pgid) ;
@@ -324,14 +279,11 @@ int main() {
                 }
             }
         }
-        // Polaczenie komunikatow
-        std::string message = messageQueen + messageAnt;
-
         // Przekazanie zdarzen do TUI
         std::size_t start = 0;
         std::size_t end;
-        while ((end = message.find('\n', start)) != std::string::npos) {
-            std::string event = message.substr(start, end - start);
+        while ((end = messageAnt.find('\n', start)) != std::string::npos) {
+            std::string event = messageAnt.substr(start, end - start);
             start = end + 1;
 
             if (event.empty()) {
@@ -391,8 +343,6 @@ int main() {
         }
     }
     close(tuiToMain[0]);
-    close(queenPipe[1]);
-    close(queenOutPipe[0]);
     close(antPipe[0]);
     close(tuiPipe[1]);
     close(tunnelPipeIn[1]);   // tunnel dostaje EOF
@@ -455,6 +405,7 @@ int main() {
     semctl(sem_eggs, 0, IPC_RMID);
     semctl(sem_population, 0, IPC_RMID);
     semctl(sem_gran_vol, 0, IPC_RMID);
+
     std::cout << "Wszystkie procesy zakonczone.\n";
     if (fileLog != NULL) {   // fclose(NULL) to crash, gdy nie udalo sie otworzyc logs.log
         fclose(fileLog);
