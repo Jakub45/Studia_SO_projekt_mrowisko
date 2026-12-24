@@ -21,7 +21,7 @@ struct AntChannel {
 
 std::string ExeDir();
 int CreatePipe(int (&pipeFd)[2]);
-pid_t StartTunnel(int tunnelPipeOut[2], int tunnelPipeIn[2], const std::vector<AntChannel>& ants);
+pid_t StartTunnel( int tunnelPipeOut[2], int tunnelPipeIn[2], const std::vector<AntChannel>& ants, int foodSem);
 pid_t Queen_born(int antWriteFd, int antPipeReadFd,pid_t pgid);
 pid_t Ant_born(int i, int antPipe[2],int antSocket[2],pid_t pgid);
 pid_t StartTui(int readFd, int writeFd, int commandReadFd, int commandWriteFd);

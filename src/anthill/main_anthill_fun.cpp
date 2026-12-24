@@ -111,42 +111,48 @@ int CreatePipe(int (&pipeFd)[2]) {
 
 
 
-pid_t StartTunnel(int tunnelPipeOut[2], int tunnelPipeIn[2], const std::vector<AntChannel>& ants) {
+pid_t StartTunnel(
+    int tunnelPipeOut[2],
+    int tunnelPipeIn[2],
+    const std::vector<AntChannel>& ants,
+    int foodSem
+) {
+
     pid_t pid = fork();
 
     if (pid == -1) {
+
         Error(
             ErrorType::ERROR_FORK,
             ErrorSource::SOURCE_MAIN_ANTHILL,
             "Blad tworzenia procesu tunnel",
             errno
         );
+
         return -1;
     }
 
     if (pid == 0) {
-        // Tunnel nie czyta z pipe'a do main.
-        close(tunnelPipeOut[0]);
 
-        // Tunnel czytal ze STDIN (czyli z terminala - kradl klawisze TUI).
-        // Podpinamy pod stdin pipe od main (main wysyla tam granary_volume).
-        close(tunnelPipeIn[1]);
-        if (dup2(tunnelPipeIn[0], STDIN_FILENO) == -1) {
-            Error(ErrorType::ERROR_DUP2, ErrorSource::SOURCE_MAIN_ANTHILL,
-            "Blad przekierowania STDIN procesu tunnel", errno);
-            _exit(static_cast<int>(ErrorType::ERROR_DUP2));
-        }
+        // Tunnel nie korzysta juz z pipe.
+        close(tunnelPipeOut[0]);
+        close(tunnelPipeOut[1]);
+
         close(tunnelPipeIn[0]);
+        close(tunnelPipeIn[1]);
 
         std::string path = ExeDir() + "/tunnel";
 
-        // Argumenty przekazywane do programu tunnel.
         std::vector<std::string> arguments;
 
         arguments.push_back(path);
-        arguments.push_back(std::to_string(tunnelPipeOut[1]));
 
+        // Identyfikator semafora.
+        arguments.push_back(std::to_string(foodSem));
+
+        // Deskryptory socketow wszystkich mrowek.
         for (const auto& ant : ants) {
+
             arguments.push_back(
                 std::to_string(ant.id) + ":" +
                 std::to_string(ant.pid) + ":" +
@@ -154,24 +160,29 @@ pid_t StartTunnel(int tunnelPipeOut[2], int tunnelPipeIn[2], const std::vector<A
             );
         }
 
-        // Przygotowanie tablicy argv dla execv.
         std::vector<char*> argv;
+
         for (auto& arg : arguments) {
             argv.push_back(arg.data());
         }
+
         argv.push_back(nullptr);
+
         execv(path.c_str(), argv.data());
+
         Error(
             ErrorType::ERROR_EXEC,
             ErrorSource::SOURCE_MAIN_ANTHILL,
             "Blad uruchomienia procesu tunnel",
             errno
         );
+
         _exit(1);
     }
 
     return pid;
 }
+
 
 
 //----------------------(tworzenie procesu krolowej)-------------------//
@@ -328,11 +339,6 @@ std::string messageFromAnt(char buffer[256], std::string& pending, ssize_t bytes
             P(sem_population);
             population--;
             V(sem_population);
-        }
-        else if (type == "FOOD_FOUND") {
-            P(sem_food);
-            food++;
-            V(sem_food);
         }
         // --- od krolowej ---
         else if (type == "ANTS_ALIVE") {

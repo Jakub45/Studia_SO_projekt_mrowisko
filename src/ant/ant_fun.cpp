@@ -52,9 +52,22 @@ void sig_handler2(int sig){
 }
 
 
+
 void sendMessage(int tunnelFd, const std::string& message) {
-    send(tunnelFd, message.data(), message.size(), 0);
-    cout << message << '\n' << flush;
+
+    ssize_t sent = send(
+        tunnelFd,
+        message.data(),
+        message.size(),
+        MSG_NOSIGNAL
+    );
+
+    if (sent == -1) {
+        perror("send");
+    }
+    else if (sent != static_cast<ssize_t>(message.size())) {
+        cerr << "Niepelna wiadomosc do Tunnel\n";
+    }
 }
 
 std::string messageFromTunnel(char buffer[256], std::string& pending, ssize_t bytesRead) {

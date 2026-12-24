@@ -1,3 +1,8 @@
+#include <sys/shm.h>
+#include <sys/ipc.h>
+#include <cstdio>
+#include <cstdlib>
+
 
 //klucze do pamieci wspoldzielonych
 #define SHM_FOOD        1234
@@ -12,7 +17,25 @@
 #define STARTING_VOLUME 300
 #define STARTING_ANTS   500
 
+#define SHM_TUN1        1239
+#define SHM_TUN2        1240
+#define SHM_TUN3        1241
+
+
+struct Tunnel{
+    bool tunnel_open = 1;
+    bool open_in = 0; //1 = ruch do srodka, 0 ruch na zewnatrz
+    bool tunnel_empty = 0; //0 oznacza pusty, 1 oznacza ze sa mrowki wewnatrz
+    bool move_stop = 0; //okresla czy zatrzymany jest ruch w tunelu dla wchodzacych mrowek
+
+};
+
 extern int num_of_tunnels;
+
+extern Tunnel* tunnel1;
+extern Tunnel* tunnel2;
+extern Tunnel* tunnel3;
+
 extern int *food;
 extern int *eggs;
 extern int *population;
@@ -25,7 +48,31 @@ extern int sem_eggs;
 extern int sem_population;
 extern int sem_gran_vol;
 
-void init_share_mem(int **variable, bool is_init, int key);
+template <typename T>
+void init_share_mem(T **variable, bool is_init, int key) {
+
+    int shm_id = shmget(
+        key,
+        sizeof(T),
+        is_init ? IPC_CREAT | 0666 : 0666
+    );
+
+    if (shm_id == -1) {
+        perror("shmget");
+        exit(1);
+    }
+
+    *variable = static_cast<T*>(shmat(shm_id, nullptr, 0));
+
+    if (*variable == reinterpret_cast<T*>(-1)) {
+        perror("shmat");
+        exit(1);
+    }
+
+    if (is_init) {
+        **variable = T{};
+    }
+}
 void remove_share_mem(int key);
 
 void V(int semid);

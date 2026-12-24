@@ -15,13 +15,12 @@
 
 #include <sys/types.h>
 #include <sys/wait.h>
-#include <sys/ipc.h>
+
 #include <sys/shm.h>
 
 #include "../common/error_handler/error_handler.hpp" //obsluga bledow
 #include "../common/shared_memory/shared_memory.hpp" // klucze do pamieci wspoldzielonej
 #include "ant_queen.hpp"
-
 
 //obsluga sygnalow SIGUSR1 i SIGUSR2
 void sig_handler1(int){running = 0;}
@@ -34,9 +33,6 @@ EggData egg_incubator(int x) {
     clock_gettime(CLOCK_MONOTONIC, &egg.birth_time);
     return egg;
 }
-
-
-
 
 pid_t Ant_born(int i, int antWriteFd, pid_t pgid) {
     pid_t pid = fork();

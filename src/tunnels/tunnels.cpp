@@ -1,236 +1,218 @@
+
 #include <iostream>
 #include <string>
 #include <vector>
-#include <cstring>
 #include <cstdlib>
-#include <cstdio>
+#include <cstring>
 #include <cerrno>
-#include <ctime>
+#include <cstdio>
 
 #include <unistd.h>
 #include <sys/types.h>
-#include <fcntl.h>
+#include <sys/socket.h>
 #include <poll.h>
 #include <signal.h>
 
 #include "../common/error_handler/error_handler.hpp"
+#include "../common/shared_memory/shared_memory.hpp"
+
 #include "tunnels.hpp"
 
-// definicje zmiennych globalnych (deklaracje extern sa w tunnels.hpp)
-bool running = true;
+using namespace std;
 
-bool tunnel1_open = true;
-bool tunnel2_open = true;
-bool tunnel3_open = true;
+volatile sig_atomic_t running = 1;
 
-int open_tunnels = 3;
+// --------------------------------------------------
+// MAIN
+// --------------------------------------------------
 
-int pending_ants_in = 0;
-int pending_ants_out = 0;
+int main(int argc, char* argv[]) {
 
+    if (argc < 3) {
 
-int main(int argc, char* argv[]){
+        cerr << "Uzycie: tunnel sem_food id:pid:fd ...\n";
 
-    if (argc < 2) {
-        Error(ErrorType::ERROR_ARGUMENT, ErrorSource::SOURCE_TUNNEL,
-        "Blad przekazywanych danych z main do Tunnel",errno);
         return 1;
     }
-    int tunWriteFd = atoi(argv[1]);
 
-    // SIGUSR1 i SIGUSR2
-    struct sigaction sig1;
-    struct sigaction sig2;
-    memset(&sig1, 0, sizeof(sig1));
-    memset(&sig2, 0, sizeof(sig2));
+    // --------------------------------------------------
+    // SYGNALY
+    // --------------------------------------------------
+
+    struct sigaction sig1{};
+    struct sigaction sig2{};
+
     sig1.sa_handler = sig_handler1;
     sig2.sa_handler = sig_handler2;
+
     sigemptyset(&sig1.sa_mask);
     sigemptyset(&sig2.sa_mask);
-    sigaction(SIGUSR1, &sig1, NULL);
-    sigaction(SIGUSR2, &sig2, NULL);
 
-    srand(time(NULL)); //dla funkcji sigusr1
+    sigaction(SIGUSR1, &sig1, nullptr);
+    sigaction(SIGUSR2, &sig2, nullptr);
 
+    // --------------------------------------------------
+    // SEMAFOR
+    // --------------------------------------------------
 
-    int granary_free_space = 0;
+    sem_food = atoi(argv[1]);
 
-    std::string pending;
-    Wait_Ants waiting;
-    char buffer[256];
+    // --------------------------------------------------
+    // PAMIEC WSPOLDZIELONA
+    // --------------------------------------------------
 
-    struct pollfd pfd;
-    pfd.fd = STDIN_FILENO;   // skad przychodza komunikaty od mrowek - do zmiany
-    pfd.events = POLLIN;
+    init_share_mem(&food, 0, SHM_FOOD);
 
-    Tunnels tunnel1;
-    Tunnels tunnel2;
-    Tunnels tunnel3;
+    // --------------------------------------------------
+    // ODCZYT DESKRYPTOROW MROWEK
+    // --------------------------------------------------
 
-    double ant_pending_ratio = 0;
-    int index = 0;
+    vector<AntConnection> ants;
+
+    for (int i = 2; i < argc; i++) {
+
+        int id;
+        int fd;
+        pid_t pid;
+
+        if (sscanf(
+            argv[i],
+            "%d:%d:%d",
+            &id,
+            &pid,
+            &fd
+        ) != 3) {
+
+            cerr << "Niepoprawny argument Ant: "
+                 << argv[i] << '\n';
+
+            continue;
+        }
+
+        ants.push_back({id, pid, fd});
+    }
+
+    cout << "TUNNEL: Uruchomiono proces Tunnel. "
+         << "Liczba mrowek: "
+         << ants.size() << '\n' << flush;
+
+    // --------------------------------------------------
+    // POLL
+    // --------------------------------------------------
+
+    vector<pollfd> pollfds;
+
+    for (const auto& ant : ants) {
+
+        pollfd pfd{};
+
+        pfd.fd = ant.fd;
+        pfd.events = POLLIN;
+
+        pollfds.push_back(pfd);
+    }
+
+    // --------------------------------------------------
+    // GLOWNA PETLA
+    // --------------------------------------------------
 
     while (running) {
-        int ret = poll(&pfd, 1, -1);
-        if (ret < 0) {
-            continue; // np. przerwane sygnalem
-        }
-        // UWAGA: usunieto wolanie MessageFromMain(tunWriteFd, ...) w kazdej iteracji -
-        // main nigdy nie czyta tunnelPipeOut[0], wiec pipe zapelnialby sie
-        // i tunnel zawieszal sie na write().
-        if (pfd.revents & (POLLIN | POLLHUP)) {
-            // stdin tunelu to teraz pipe od main (tunnelPipeIn), main wysyla w nim
-            // kolejne int-y z granary_volume - bierzemy najnowszy.
-            int values[64];
-            ssize_t bytesRead = read(pfd.fd, values, sizeof(values));
-            if (bytesRead <= 0) {
-                running = false;
+
+        int result = poll(
+            pollfds.data(),
+            pollfds.size(),
+            1000
+        );
+
+        if (result == -1) {
+
+            if (errno == EINTR) {
+                continue;
             }
-            else {
-                int count = static_cast<int>(bytesRead / sizeof(int));
-                if (count > 0) {
-                    granary_free_space = values[count - 1];
+
+            perror("poll");
+
+            break;
+        }
+
+        if (result == 0) {
+            continue;
+        }
+
+        for (size_t i = 0; i < pollfds.size(); i++) {
+
+            if (pollfds[i].revents & POLLIN) {
+
+                char buffer[256];
+
+                ssize_t bytesRead = recv(
+                    pollfds[i].fd,
+                    buffer,
+                    sizeof(buffer),
+                    0
+                );
+
+                if (bytesRead <= 0) {
+
+                    close(pollfds[i].fd);
+
+                    pollfds[i].fd = -1;
+
+                    continue;
+                }
+
+                MessageFromAnt(
+                    pollfds[i].fd,
+                    ants[i].id,
+                    buffer,
+                    bytesRead
+                );
+            }
+
+            if (pollfds[i].revents & (
+                POLLHUP | POLLERR | POLLNVAL
+            )) {
+
+                if (pollfds[i].fd != -1) {
+
+                    close(pollfds[i].fd);
+
+                    pollfds[i].fd = -1;
                 }
             }
         }
 
+        // Usuwanie zakonczonych polaczen.
+        for (size_t i = 0; i < pollfds.size(); i++) {
 
+            if (pollfds[i].fd == -1) {
 
+                ants.erase(ants.begin() + i);
+                pollfds.erase(pollfds.begin() + i);
 
-        if(tunnel1_open){
-            tunnel1.open_in = 0;
-        }
-        else if(tunnel2_open){
-            tunnel2.open_in = 0;
-        }
-        else if(tunnel3_open){
-            tunnel3.open_in = 0;
-        }
-
-        // ant_pending_ratio oznacza stosunek pomiedzy czekajacymi na zewnatrz a wewnatrz
-        // dzielenie int/int przy pending_ants_in == 0 dawalo SIGFPE (i ucinalo ulamki)
-        if (pending_ants_in > 0) {
-            ant_pending_ratio = static_cast<double>(pending_ants_out) / pending_ants_in;
-        }
-        else {
-            ant_pending_ratio = static_cast<double>(pending_ants_out);
-        }
-        index = rand() % 3;
-
-        if (granary_free_space < 0){ //eawkuacja
-            tunnel1.open_in = 0;
-            tunnel2.open_in = 0;
-            tunnel3.open_in = 0;
-        }
-        else {
-            if ((tunnel1.open_in + tunnel2.open_in + tunnel3.open_in ) + ant_pending_ratio  < 2.80 ){ //znacznie wiecej w mrowisku
-                if      (tunnel1.open_in) tunnel1.open_in = 0, tunnel1.move_stop = 1;
-                else if (tunnel2.open_in) tunnel2.open_in = 0, tunnel2.move_stop = 1;
-                else if (tunnel3.open_in) tunnel3.open_in = 0, tunnel3.move_stop = 1;
-            }
-            else if (ant_pending_ratio >= 1.20){ // znacznie wiecej na zewnatrz
-                if      (!tunnel1.open_in) tunnel1.open_in = 1, tunnel1.move_stop = 1;
-                else if (!tunnel2.open_in) tunnel2.open_in = 1, tunnel2.move_stop = 1;
-                else if (!tunnel3.open_in) tunnel3.open_in = 1, tunnel3.move_stop = 1;
+                i--;
             }
         }
 
+        if (ants.empty()) {
+            break;
+        }
     }
+
+    // --------------------------------------------------
+    // SPRZATANIE
+    // --------------------------------------------------
+
+    for (auto& pfd : pollfds) {
+
+        if (pfd.fd != -1) {
+            close(pfd.fd);
+        }
+    }
+
+    shmdt(food);
+
+    cout << "TUNNEL: Zakonczenie procesu\n" << flush;
+
     return 0;
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// Odbior: parsuje bufor, wyciaga pelne linie w formacie
-// "ANT_IDLE_IN <id>" albo "ANT_IDLE_OUT <id>"
-void MessageFromAnt(char buffer[], ssize_t bytesRead, std::string& pending, Wait_Ants& waiting) {
-    pending.append(buffer, bytesRead);
-
-    std::size_t pos;
-    while ((pos = pending.find('\n')) != std::string::npos) {
-        std::string event = pending.substr(0, pos);
-        pending.erase(0, pos + 1);
-
-        std::size_t space = event.find(' ');
-        if (space == std::string::npos) {
-            continue; // brak id, ignorujemy
-        }
-
-        std::string type = event.substr(0, space);
-        pid_t ant_id = atoi(event.substr(space + 1).c_str());
-
-        if (type == "ANT_IDLE_IN") {
-            waiting.wait_inside.push_back(ant_id);
-            pending_ants_in++;
-        }
-        else if (type == "ANT_IDLE_OUT") {
-            waiting.wait_outside.push_back(ant_id);
-            pending_ants_out++;
-        }
-    }
-}
-
-
-
-
-// Wysylanie: do konkretnej mrowki (po jej id) leci GO_INSIDE albo GO_OUTSIDE.
-// Zalozenie: kazda mrowka ma swoje FIFO /tmp/ant_<id> - to mozna pozniej zmienic.
-void MessageToAnt(pid_t ant_id, int message_type) {
-    std::string text;
-    if (message_type == GO_INSIDE) {
-        text = "GO_INSIDE\n";
-    }
-    else if (message_type == GO_OUTSIDE) {
-        text = "GO_OUTSIDE\n";
-    }
-    else {
-        return; // nieznany typ
-    }
-
-    char path[64];
-    snprintf(path, sizeof(path), "/tmp/ant_%d", (int)ant_id);
-
-    int fd = open(path, O_WRONLY | O_NONBLOCK);
-    if (fd < 0) {
-        perror("open");
-        return;
-    }
-    if (write(fd, text.c_str(), text.size()) < 0) {
-        perror("write");
-    }
-    close(fd);
-}
-
-void MessageFromMain(int fd, int granary_volume) {
-
-    ssize_t bytesWritten = write(fd, &granary_volume, sizeof(granary_volume));
-
-    if (bytesWritten == -1 && errno == EINTR) {
-        MessageFromMain(fd, granary_volume);
-    }
-    else if (bytesWritten != sizeof(granary_volume)) {
-        Error(ErrorType::ERROR_WRITE,
-            ErrorSource::SOURCE_MAIN_ANTHILL,
-            "Blad wysylania danych condition do tunnel",
-            errno);
-    }
 }

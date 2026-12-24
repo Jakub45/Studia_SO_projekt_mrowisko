@@ -2,13 +2,10 @@
 #include <string>
 #include <vector>
 #include <cerrno>
-#include <cstring>
 #include <cstdlib>
-#include <csignal> //sigusr
+#include <csignal>
 #include <unistd.h>
 #include <sys/wait.h>
-#include <poll.h>
-#include <signal.h> //sigusr
 
 #include "../common/error_handler/error_handler.hpp" //obsluga bledow
 #include "../common/shared_memory/shared_memory.hpp" // klucze do pamieci wspoldzielonej
@@ -32,8 +29,6 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-
-
     //SIGUSR1
     struct sigaction sig1 = {};
     struct sigaction sig2 = {};
@@ -47,12 +42,9 @@ int main(int argc, char* argv[]) {
     sigaction(SIGUSR2, &sig2, NULL);
 
     int antWriteFd  = atoi(argv[1]);      // tylko dla Ant_born (stdout mrowek)
-
     pid_t pgid = atoi(argv[2]);           //grupa mrowek
 
     int num_of_egg = 11;
-
-
     std::vector<EggData> egg_data;
 
     //glowna petla programu
@@ -61,7 +53,7 @@ int main(int argc, char* argv[]) {
             running = false;
             break;
         }
-        
+
         // czekaj maksymalnie 500 ms na dane od main
         /*
         struct pollfd pfd;

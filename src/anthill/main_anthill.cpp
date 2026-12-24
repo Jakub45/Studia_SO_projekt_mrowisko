@@ -37,6 +37,8 @@ int main() {
     init_share_mem(&granary_volume, 1, SHM_GRANARY);
     init_share_mem(&is_queen_alive, 1, SHM_QUEEN_ALIVE);
 
+    init_semaphores();
+
     *food = 0;
     *population = 0;
     *eggs = 0;
@@ -180,15 +182,15 @@ int main() {
         antChannels.push_back({i,pid,antSocket[0]});
     }
 
-    /*
+    
     // Uruchemienie tunnel
-    pid_t TunnelPid = StartTunnel(tunnelPipeOut, tunnelPipeIn, antChannels);
+    pid_t TunnelPid = StartTunnel(tunnelPipeOut, tunnelPipeIn, antChannels, sem_food );
     close(tunnelPipeOut[1]);
     close(tunnelPipeIn[0]);   // main tylko pisze do tunnel
     for (const auto& ant : antChannels) {
         close(ant.fd);
     }
-    */
+    
 
     // Utworzenie procesu krolowej
     pid_t queenPid = Queen_born(antPipe[1], antPipe[0], pgid);
@@ -289,18 +291,14 @@ int main() {
             if (event.empty()) {
                 continue;
             }
-
             event_to_tui(tuiPipe[1], event);
             saveLogs(fileLog, event);
         }
-
         if (shutdown_started){
-            /*
-            if (!tunnel_stopped && TunnelPid > 0) {
+            
+            if (TunnelPid > 0) {
                 kill(TunnelPid, SIGUSR2);   // tunnel konczy petle (running = false)
-                tunnel_stopped = true;
             }
-            */
             close_simulation(queenPid, tuiPid, processes, data_read);
             if (ants_finished == true){
                 if(queen_finished == true){

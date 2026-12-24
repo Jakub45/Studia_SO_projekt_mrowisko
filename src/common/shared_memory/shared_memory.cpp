@@ -10,6 +10,10 @@
 #include <sys/sem.h> // semafory
 #include "shared_memory.hpp"
 
+Tunnel* tunnel1 = nullptr;
+Tunnel* tunnel2 = nullptr;
+Tunnel* tunnel3 = nullptr;
+
 int num_of_tunnels = 3;
 int *food = nullptr;
 int *eggs = nullptr;
@@ -88,25 +92,6 @@ void V_sem_gran_vol() {
     V(sem_gran_vol);
 }
 
-void init_share_mem(int **variable, bool is_init, int key) {
-    int shm_id = shmget(
-        key,
-        sizeof(int),
-        is_init ? IPC_CREAT | 0666 : 0666
-    );
-
-    if (shm_id == -1) {
-        perror("shmget");
-        exit(1);
-    }
-
-    *variable = (int *)shmat(shm_id, nullptr, 0);
-
-    if (*variable == (void *)-1) {
-        perror("shmat");
-        exit(1);
-    }
-}
 
 // Usuwa segment pamieci wspoldzielonej o podanym kluczu (po zakonczeniu symulacji).
 void remove_share_mem(int key) {
