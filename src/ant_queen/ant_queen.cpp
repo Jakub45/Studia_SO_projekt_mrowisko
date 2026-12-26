@@ -30,6 +30,7 @@ int main(int argc, char* argv[]) {
     }
 
     attach_semaphores();
+    signal(SIGCHLD, SIG_IGN);   // zakonczone mrowki nie zostaja zombie
 
     //SIGUSR1
     struct sigaction sig1 = {};
@@ -40,8 +41,8 @@ int main(int argc, char* argv[]) {
 
     sigemptyset(&sig1.sa_mask);
     sigemptyset(&sig2.sa_mask);
-    sigaction(SIGUSR1, &sig1, NULL);
-    sigaction(SIGUSR2, &sig2, NULL);
+    check(sigaction(SIGUSR1, &sig1, NULL), ErrorSource::SOURCE_ANT_QUEEN, "sigaction");
+    check(sigaction(SIGUSR2, &sig2, NULL), ErrorSource::SOURCE_ANT_QUEEN, "sigaction");
 
     int antWriteFd  = atoi(argv[1]);      // tylko dla Ant_born (stdout mrowek)
     pid_t pgid = atoi(argv[2]);           //grupa mrowek
@@ -127,18 +128,19 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // posprzataj WSZYSTKIE zakonczone procesy mrowek (zeby nie zostawaly zombie)
-        pid_t result;
-        while ((result = waitpid(-1, NULL, WNOHANG)) > 0) {
-            // zebrano jedna mrowke, probuj nastepna
+        // spij do nastepnego skladania albo wyklucia (sygnal przerywa sen)
+        struct timespec now = {0, 0};
+        check(clock_gettime(CLOCK_MONOTONIC, &now), ErrorSource::SOURCE_ANT_QUEEN, "clock_gettime");
+        long seconds = last_lay + LAY_INTERVAL_SEC - time(NULL);
+        for (size_t i = 0; i < egg_data.size(); i++) {
+            long to_hatch = egg_data[i].birth_time.tv_sec + HATCH_SEC - now.tv_sec;
+            if (to_hatch < seconds) {
+                seconds = to_hatch;
+            }
         }
-
-        if (result == -1 && errno != EINTR && errno != ECHILD) {
-            Error(ErrorType::ERROR_WAITPID, ErrorSource::SOURCE_ANT_QUEEN,
-                "Blad waitpid czyszczacy procesy mrowek", errno );
+        if (running && !close_simulation) {
+            sleep(seconds > 0 ? seconds : 1);
         }
-
-        usleep(100000);   // bez tego petla zajmuje caly rdzen
     }
 
     *is_queen_alive = 0;

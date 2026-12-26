@@ -50,8 +50,8 @@ int main(int argc, char* argv[]) {
     sigemptyset(&sig1.sa_mask);
     sigemptyset(&sig2.sa_mask);
 
-    sigaction(SIGUSR1, &sig1, nullptr);
-    sigaction(SIGUSR2, &sig2, nullptr);
+    check(sigaction(SIGUSR1, &sig1, nullptr), ErrorSource::SOURCE_TUNNEL, "sigaction");
+    check(sigaction(SIGUSR2, &sig2, nullptr), ErrorSource::SOURCE_TUNNEL, "sigaction");
 
     // --------------------------------------------------
     // SEMAFORY I PAMIEC WSPOLDZIELONA
@@ -72,12 +72,20 @@ int main(int argc, char* argv[]) {
     struct rlimit limit;
     if (getrlimit(RLIMIT_NOFILE, &limit) == 0) {
         limit.rlim_cur = limit.rlim_max;
-        setrlimit(RLIMIT_NOFILE, &limit);
+        check(setrlimit(RLIMIT_NOFILE, &limit), ErrorSource::SOURCE_TUNNEL, "setrlimit");
     }
 
     srand(time(NULL));
 
     vector<AntConnection> ants;
+
+    // sygnaly sa dostarczane tylko podczas ppoll, wiec zaden nie zginie
+    sigset_t blocked, waiting;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGUSR1);
+    sigaddset(&blocked, SIGUSR2);
+    check(sigprocmask(SIG_BLOCK, &blocked, &waiting), ErrorSource::SOURCE_TUNNEL, "sigprocmask");
+    int timeout = -1;
 
     // --------------------------------------------------
     // GLOWNA PETLA
@@ -92,10 +100,13 @@ int main(int argc, char* argv[]) {
             pollfds.push_back({ant.fd, POLLIN, 0});
         }
 
-        int result = poll(pollfds.data(), pollfds.size(), 100);
+        struct timespec limit_time = {timeout / 1000, (timeout % 1000) * 1000000L};
+        int result = ppoll(pollfds.data(), pollfds.size(),
+                           timeout < 0 ? nullptr : &limit_time, &waiting);
 
         if (result == -1) {
             if (errno == EINTR) {
+                timeout = 0;   // main cos zmienil (sygnal): przelicz od razu
                 continue;
             }
             Error(ErrorType::ERROR_POLL, ErrorSource::SOURCE_TUNNEL, "poll", errno);
@@ -113,7 +124,7 @@ int main(int argc, char* argv[]) {
             ssize_t bytesRead = recv(ants[i - 1].fd, buffer, sizeof(buffer), 0);
 
             if (bytesRead <= 0) {   // mrowka zakonczyla dzialanie
-                close(ants[i - 1].fd);
+                check(close(ants[i - 1].fd), ErrorSource::SOURCE_TUNNEL, "close");
                 ants.erase(ants.begin() + (i - 1));
                 continue;
             }
@@ -127,12 +138,15 @@ int main(int argc, char* argv[]) {
             if (fd != -1) {
                 ants.push_back({fd, 0, Place::OUTSIDE, -1, 0, 0, 0});
             }
+            else {
+                Error(ErrorType::ERROR_SOCKET, ErrorSource::SOURCE_TUNNEL, "accept", errno);
+            }
         }
 
         MoveAnts(ants);
         Evacuate(ants);
         RemoveWaitingTooLong(ants);
-        ControlTunnels(ants);
+        timeout = ControlTunnels(ants) ? 0 : NextTimeoutMs(ants);
     }
 
     // --------------------------------------------------
@@ -140,11 +154,11 @@ int main(int argc, char* argv[]) {
     // --------------------------------------------------
 
     for (const auto& ant : ants) {
-        close(ant.fd);
+        check(close(ant.fd), ErrorSource::SOURCE_TUNNEL, "close");
     }
-    close(listenFd);
+    check(close(listenFd), ErrorSource::SOURCE_TUNNEL, "close");
 
-    shmdt(food);
+    check(shmdt(food), ErrorSource::SOURCE_TUNNEL, "shmdt");
 
     return 0;
 }

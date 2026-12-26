@@ -40,4 +40,5 @@ void MessageToAnt(int fd, const std::string& message);
 void MoveAnts(std::vector<AntConnection>& ants);
 void Evacuate(std::vector<AntConnection>& ants);
 void RemoveWaitingTooLong(std::vector<AntConnection>& ants);
-void ControlTunnels(std::vector<AntConnection>& ants);
+bool ControlTunnels(std::vector<AntConnection>& ants);  // true = cos sie zmienilo
+int NextTimeoutMs(const std::vector<AntConnection>& ants);

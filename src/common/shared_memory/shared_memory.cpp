@@ -36,27 +36,42 @@ int sem_population;
 int sem_gran_vol;
 
 void init_semaphores() {
-    sem_food = semget(SEM_FOOD, 1, IPC_CREAT | 0666);
-    sem_eggs = semget(SEM_EGGS, 1, IPC_CREAT | 0666);
-    sem_population = semget(SEM_POP, 1, IPC_CREAT | 0666);
-    sem_gran_vol = semget(SEM_GRAN_VOL, 1, IPC_CREAT | 0666);
+    sem_food = semget(ipc_key(SEM_FOOD), 1, IPC_CREAT | 0600);
+    sem_eggs = semget(ipc_key(SEM_EGGS), 1, IPC_CREAT | 0600);
+    sem_population = semget(ipc_key(SEM_POP), 1, IPC_CREAT | 0600);
+    sem_gran_vol = semget(ipc_key(SEM_GRAN_VOL), 1, IPC_CREAT | 0600);
 
     if (sem_food == -1 || sem_eggs == -1 || sem_population == -1 || sem_gran_vol == -1) {
         perror("semget");
         exit(1);
     }
 
-    semctl(sem_food, 0, SETVAL, 1);
-    semctl(sem_eggs, 0, SETVAL, 1);
-    semctl(sem_population, 0, SETVAL, 1);
-    semctl(sem_gran_vol, 0, SETVAL, 1);
+    if (semctl(sem_food, 0, SETVAL, 1) == -1) {
+
+        perror("semctl");
+
+        exit(1);
+
+    }
+    if (semctl(sem_eggs, 0, SETVAL, 1) == -1) {
+        perror("semctl");
+        exit(1);
+    }
+    if (semctl(sem_population, 0, SETVAL, 1) == -1) {
+        perror("semctl");
+        exit(1);
+    }
+    if (semctl(sem_gran_vol, 0, SETVAL, 1) == -1) {
+        perror("semctl");
+        exit(1);
+    }
 }
 
 void attach_semaphores() {
-    sem_food = semget(SEM_FOOD, 1, 0666);
-    sem_eggs = semget(SEM_EGGS, 1, 0666);
-    sem_population = semget(SEM_POP, 1, 0666);
-    sem_gran_vol = semget(SEM_GRAN_VOL, 1, 0666);
+    sem_food = semget(ipc_key(SEM_FOOD), 1, 0600);
+    sem_eggs = semget(ipc_key(SEM_EGGS), 1, 0600);
+    sem_population = semget(ipc_key(SEM_POP), 1, 0600);
+    sem_gran_vol = semget(ipc_key(SEM_GRAN_VOL), 1, 0600);
 
     if (sem_food == -1 || sem_eggs == -1 || sem_population == -1 || sem_gran_vol == -1) {
         perror("semget");
@@ -69,7 +84,12 @@ void V(int semid) {
     op.sem_num = 0;  // numer semafora
     op.sem_op = 1;  
     op.sem_flg = SEM_UNDO;
-    while (semop(semid, &op, 1) == -1 && errno == EINTR) {}
+    while (semop(semid, &op, 1) == -1) {
+        if (errno != EINTR) {
+            perror("semop");
+            exit(1);
+        }
+    }
 }
 
 void P(int semid) {
@@ -77,7 +97,12 @@ void P(int semid) {
     op.sem_num = 0;
     op.sem_op = -1;  
     op.sem_flg = SEM_UNDO;
-    while (semop(semid, &op, 1) == -1 && errno == EINTR) {}
+    while (semop(semid, &op, 1) == -1) {
+        if (errno != EINTR) {
+            perror("semop");
+            exit(1);
+        }
+    }
 }
 
 void P_food() {
@@ -115,7 +140,7 @@ void V_sem_gran_vol() {
 
 // Usuwa segment pamieci wspoldzielonej o podanym kluczu (po zakonczeniu symulacji).
 void remove_share_mem(int key) {
-    int shmid = shmget(key, sizeof(int), 0666);
+    int shmid = shmget(ipc_key(key), sizeof(int), 0600);
 
     if (shmid == -1) {
         perror("shmget");

@@ -50,7 +50,7 @@ int main(int argc, char* argv[]) {
 
     sigemptyset(&sig2.sa_mask);
 
-    sigaction(SIGUSR2, &sig2, nullptr);
+    check(sigaction(SIGUSR2, &sig2, nullptr), ErrorSource::SOURCE_ANT, "sigaction");
 
     std::random_device rd;
 
@@ -88,7 +88,7 @@ int main(int argc, char* argv[]) {
 
     while (ant.ant_lifetime > 0) {
 
-        int found = ant_foraging(gen);
+        int found = ant_foraging(gen, tunnelFd);
 
         if (stop) {
             break;
@@ -121,7 +121,7 @@ int main(int argc, char* argv[]) {
          << ant.ant_name
          << " (pid " << getpid() << ")\n" << flush;
 
-    close(tunnelFd);
+    check(close(tunnelFd), ErrorSource::SOURCE_ANT, "close");
 
     return 0;
 }

@@ -19,6 +19,9 @@
 #include <sys/socket.h>
 #include <fcntl.h>
 #include <algorithm>
+#include <sys/file.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
 #include "../common/tunnel_socket.hpp"
 
 #include "../common/error_handler/error_handler.hpp"
@@ -35,6 +38,30 @@
 
 std::vector<pid_t> ant_pids;
 volatile sig_atomic_t tunnel_to_close = -1;
+volatile sig_atomic_t quit_signal = 0;
+
+void sig_handler_quit(int) {   // SIGINT, SIGTERM, SIGHUP
+    quit_signal = 1;
+}
+
+// Tylko jedna symulacja naraz. W pliku zapisujemy PID dla programu przyroda.
+int LockInstance() {
+    int fd = open(lock_path().c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (fd == -1) {
+        perror("open");
+        return -1;
+    }
+    if (flock(fd, LOCK_EX | LOCK_NB) == -1) {
+        perror("flock (symulacja juz dziala?)");
+        check(close(fd), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
+        return -1;
+    }
+    std::string pid = std::to_string(getpid()) + "\n";
+    if (ftruncate(fd, 0) == -1 || write(fd, pid.c_str(), pid.size()) == -1) {
+        perror("zapis pliku blokady");
+    }
+    return fd;
+}
 
 // SIGUSR1: rozbudowa mrowiska, najwyzej do 2*K
 void sig_handler1(int){
@@ -55,22 +82,23 @@ void sig_handler_tunnel(int, siginfo_t* info, void*) {
     tunnel_to_close = info->si_value.sival_int;
 }
 
-void close_tunnel(int number) {
+bool close_tunnel(int number) {
     int open_count = 0;
     for (int i = 0; i < NUM_TUNNELS; i++) {
         if (GetTunnel(i)->tunnel_open) open_count++;
     }
     if (open_count <= MIN_OPEN_TUNNELS) {
-        return;
+        return false;
     }
 
     // numer 0: pierwszy otwarty
     for (int i = 0; i < NUM_TUNNELS; i++) {
         if (GetTunnel(i)->tunnel_open && (number == 0 || number == i + 1)) {
             GetTunnel(i)->tunnel_open = false;
-            return;
+            return true;
         }
     }
+    return false;
 }
 
 // gdy wszystkie wejscia zawalone, po czasie ginie krolowa
@@ -156,12 +184,16 @@ int CreatePipe(int (&pipeFd)[2]) {
 // Gniazdo powstaje przed mrowkami, zeby mialy sie z czym polaczyc
 int CreateTunnelSocket() {
     int fd = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    if (unlink(socket_path().c_str()) == -1 && errno != ENOENT) {   // po awarii
+        perror("unlink");
+    }
     sockaddr_un address;
     socklen_t length = tunnel_address(address);
 
     if (fd == -1 ||
         fcntl(fd, F_SETFD, FD_CLOEXEC) == -1 ||   // mrowki go nie dziedzicza
         bind(fd, reinterpret_cast<sockaddr*>(&address), length) == -1 ||
+        chmod(socket_path().c_str(), 0600) == -1 ||
         listen(fd, SOMAXCONN) == -1) {
         Error(ErrorType::ERROR_SOCKET, ErrorSource::SOURCE_MAIN_ANTHILL,
               "blad gniazda tunnel", errno);
@@ -181,10 +213,11 @@ pid_t StartTunnel(int listenFd, int antPipe[2]) {
     }
 
     if (pid == 0) {
-        fcntl(listenFd, F_SETFD, 0);       // tunnel dziedziczy gniazdo
-        close(antPipe[0]);
-        dup2(antPipe[1], STDOUT_FILENO);   // zdarzenia ida do main jak od mrowek
-        close(antPipe[1]);
+        check(prctl(PR_SET_PDEATHSIG, SIGUSR2), ErrorSource::SOURCE_MAIN_ANTHILL, "prctl");
+        check(fcntl(listenFd, F_SETFD, 0), ErrorSource::SOURCE_MAIN_ANTHILL, "fcntl");       // tunnel dziedziczy gniazdo
+        check(close(antPipe[0]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
+        check(dup2(antPipe[1], STDOUT_FILENO), ErrorSource::SOURCE_MAIN_ANTHILL, "dup2");   // zdarzenia ida do main jak od mrowek
+        check(close(antPipe[1]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
 
         std::string path = ExeDir() + "/tunnel";
         std::string fd = std::to_string(listenFd);
@@ -213,7 +246,8 @@ pid_t Queen_born(int antWriteFd, int antPipeReadFd,pid_t pgid) {
     }
 
     if (pid == 0) {
-        close(antPipeReadFd);
+        check(prctl(PR_SET_PDEATHSIG, SIGUSR2), ErrorSource::SOURCE_MAIN_ANTHILL, "prctl");
+        check(close(antPipeReadFd), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
 
         std::string antFd = std::to_string(antWriteFd);
         std::string pgidStr = std::to_string(pgid);
@@ -251,7 +285,7 @@ pid_t Ant_born(int i, int antPipe[2], pid_t pgid) {
         setpgid(0, pgid);
 
         // Mrówka nie czyta z antPipe.
-        close(antPipe[0]);
+        check(close(antPipe[0]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
 
         // Przekierowanie stdout do antPipe.
         if (dup2(antPipe[1], STDOUT_FILENO) == -1) {
@@ -264,7 +298,7 @@ pid_t Ant_born(int i, int antPipe[2], pid_t pgid) {
             _exit(static_cast<int>(ErrorType::ERROR_DUP2));
         }
 
-        close(antPipe[1]);
+        check(close(antPipe[1]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
 
         // Przygotowanie argumentów dla programu ant.
         std::string antId = std::to_string(i);
@@ -303,8 +337,9 @@ pid_t StartTui(int readFd, int writeFd, int commandReadFd, int commandWriteFd) {
     }
 
     if (pid == 0) {
-        close(writeFd);
-        close(commandReadFd);
+        check(prctl(PR_SET_PDEATHSIG, SIGUSR2), ErrorSource::SOURCE_MAIN_ANTHILL, "prctl");
+        check(close(writeFd), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
+        check(close(commandReadFd), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
 
         std::string fdRead = std::to_string(readFd);
         std::string fdWrite = std::to_string(commandWriteFd);
@@ -498,7 +533,7 @@ void close_simulation(pid_t queenPid, pid_t tuiPid, std::vector<pid_t> processes
 
     // TUI dostaje sygnal dopiero, gdy potoki zostaly oproznione
     if (ants_finished && queen_finished && !tui_finished && was_done && !data_read) {
-        kill(tuiPid, SIGUSR2);
+        check(kill(tuiPid, SIGUSR2), ErrorSource::SOURCE_MAIN_ANTHILL, "kill");
         tui_finished = true;
     }
 }

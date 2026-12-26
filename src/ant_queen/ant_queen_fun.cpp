@@ -56,7 +56,7 @@ pid_t Ant_born(int i, int antWriteFd, pid_t pgid) {
             _exit(static_cast<int>(ErrorType::ERROR_DUP2));
         }
 
-        close(antWriteFd);
+        check(close(antWriteFd), ErrorSource::SOURCE_ANT_QUEEN, "close");
 
         std::string antId = std::to_string(i);
         std::string antPath = ExeDir() + "/ant";

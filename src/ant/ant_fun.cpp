@@ -33,11 +33,18 @@ std::string random_ant_name(std::mt19937& gen) {
     return ant_names[index];
 }
 
-int ant_foraging(std::mt19937& gen) {
+int ant_foraging(std::mt19937& gen, int tunnelFd) {
     int k = random_generator(gen, 1, 100); //losowosc znalezienia
     int time = random_generator(gen, SEARCH_MIN_SEC, SEARCH_MAX_SEC); //losowosc czasu szukania
-    struct timespec req = {time, 0};
-    nanosleep(&req, nullptr); //czekaj time sekund (nanosleep pozwala zatrzymac sen w przypadku SIGUSR2)
+    // czekaj time sekund; SIGUSR2 przerywa poll, a zerwane polaczenie konczy mrowke
+    struct pollfd pfd = {tunnelFd, POLLIN, 0};
+    int result = poll(&pfd, 1, time * 1000);
+    if (result > 0) {
+        stop = 1;
+    } else if (result == -1 && errno != EINTR) {
+        Error(ErrorType::ERROR_POLL, ErrorSource::SOURCE_ANT, "poll", errno);
+        stop = 1;
+    }
     if (!stop){ //sprawdzenie flagi (SIGUSR2)
         if (k <= FIND_CHANCE) {
             return 1; // znaleziono pozywienie
@@ -105,7 +112,7 @@ bool awaiting(int tunnelFd, Ant& ant) {
     pfd.events = POLLIN;
 
     while (!stop && ant.ant_idle) {
-        int result = poll(&pfd, 1, 1000);
+        int result = poll(&pfd, 1, 10000);
 
         if (result == -1) {
             if (errno == EINTR) {

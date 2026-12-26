@@ -18,6 +18,7 @@ enum class ErrorType {
     ERROR_CLOCK,
     ERROR_PGID,
     ERROR_SOCKET,
+    ERROR_SYSTEM,
     ERROR_UNKNOWN
 };
 
@@ -32,3 +33,13 @@ enum class ErrorSource {
 };
 
 void Error(ErrorType error, ErrorSource source, const char* comment, int systemError = errno);
+
+// Sprawdza wynik funkcji systemowej: przy -1 zglasza blad (perror + error.log).
+// ESRCH (proces juz nie istnieje) to przy zamykaniu normalna sytuacja.
+template <typename T>
+T check(T result, ErrorSource source, const char* name) {
+    if (result == -1 && errno != ESRCH) {
+        Error(ErrorType::ERROR_SYSTEM, source, name, errno);
+    }
+    return result;
+}

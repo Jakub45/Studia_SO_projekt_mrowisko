@@ -43,8 +43,8 @@ int main(int argc, char* argv[]) {
     sig2.sa_handler = sig_handler2;
     sigemptyset(&sig1.sa_mask);
     sigemptyset(&sig2.sa_mask);
-    sigaction(SIGUSR1, &sig1, NULL);
-    sigaction(SIGUSR2, &sig2, NULL);
+    check(sigaction(SIGUSR1, &sig1, NULL), ErrorSource::SOURCE_TUI, "sigaction");
+    check(sigaction(SIGUSR2, &sig2, NULL), ErrorSource::SOURCE_TUI, "sigaction");
 
 
 
@@ -53,7 +53,7 @@ int main(int argc, char* argv[]) {
 
     // Pipe nieblokujacy, zeby read() nie zawieszal interfejsu.
     int flags = fcntl(readFd, F_GETFL, 0);
-    fcntl(readFd, F_SETFL, flags | O_NONBLOCK);
+    check(fcntl(readFd, F_SETFL, flags | O_NONBLOCK), ErrorSource::SOURCE_TUI, "fcntl");
 
     initscr();
     raw();
@@ -240,20 +240,38 @@ int main(int argc, char* argv[]) {
                 else if (input == "queen_kill") {
                     send_cmd(cmdFd, "QUEEN_KILL\n");
                 }
-                else if (sscanf(input.c_str(), "ant_kill %d", &number) == 1) {
-                    send_cmd(cmdFd, "ANT_KILL " + std::to_string(number) + "\n");
+                else if (input.rfind("ant_kill", 0) == 0) {
+                    int end = 0;
+                    if (sscanf(input.c_str(), "ant_kill %d%n", &number, &end) == 1 &&
+                        end == static_cast<int>(input.size()) && number > 0 &&
+                        number <= MAX_POPULATION) {
+                        send_cmd(cmdFd, "ANT_KILL " + std::to_string(number) + "\n");
+                    } else {
+                        terminal_lines.push_back("uzycie: ant_kill N (1-" +
+                                                 std::to_string(MAX_POPULATION) + ")");
+                    }
                 }
                 else if (input == "anthill_expansion") {
-                    kill(getppid(), SIGUSR1);
+                    check(kill(getppid(), SIGUSR1), ErrorSource::SOURCE_TUI, "kill");
                 }
                 else if (input == "anthill_collapse") {
-                    kill(getppid(), SIGUSR2);
+                    check(kill(getppid(), SIGUSR2), ErrorSource::SOURCE_TUI, "kill");
                 }
-                else if (input == "tunnel_collapse" ||
-                         sscanf(input.c_str(), "tunnel_collapse %d", &number) == 1) {
+                else if (input.rfind("tunnel_collapse", 0) == 0) {
+                    int end = 0;
                     union sigval value;
-                    value.sival_int = (input == "tunnel_collapse") ? 0 : number;
-                    sigqueue(getppid(), SIGRTMIN, value);
+                    value.sival_int = 0;   // bez numeru: pierwszy otwarty
+                    bool ok = input == "tunnel_collapse" ||
+                        (sscanf(input.c_str(), "tunnel_collapse %d%n", &number, &end) == 1 &&
+                         end == static_cast<int>(input.size()) &&
+                         number >= 1 && number <= NUM_TUNNELS);
+                    if (ok) {
+                        if (input != "tunnel_collapse") value.sival_int = number;
+                        check(sigqueue(getppid(), SIGRTMIN, value), ErrorSource::SOURCE_TUI, "sigqueue");
+                    } else {
+                        terminal_lines.push_back("uzycie: tunnel_collapse [1-" +
+                                                 std::to_string(NUM_TUNNELS) + "]");
+                    }
                 }
                 else {
                     terminal_lines.push_back("command not found");
@@ -281,7 +299,7 @@ int main(int argc, char* argv[]) {
     delwin(win_kingdom);
     delwin(win_terminal);
 
-    close(readFd);
+    check(close(readFd), ErrorSource::SOURCE_TUI, "close");
     endwin();
 
     return 0;

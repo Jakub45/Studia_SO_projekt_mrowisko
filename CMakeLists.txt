@@ -45,6 +45,11 @@ add_executable(tunnel
     ${COMMON_SOURCES}
 )
 
+# Program przyroda (sygnaly z zewnatrz)
+add_executable(przyroda
+    src/nature/nature.cpp
+)
+
 # Interfejs TUI (ncurses)
 add_executable(tui
     src/tui/tui.cpp
@@ -56,11 +61,11 @@ target_include_directories(tui PRIVATE ${CURSES_INCLUDE_DIRS})
 target_link_libraries(tui PRIVATE ${CURSES_LIBRARIES})
 
 # Zbudowanie mrowiska buduje tez ant i tui
-add_dependencies(anthill ant ant_queen tunnel tui)
+add_dependencies(anthill ant ant_queen tunnel tui przyroda)
 
 # Ostrzezenia kompilatora
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    foreach(target anthill ant ant_queen tunnel tui)
+    foreach(target anthill ant ant_queen tunnel tui przyroda)
         target_compile_options(${target} PRIVATE
             -Wall
             -Wextra

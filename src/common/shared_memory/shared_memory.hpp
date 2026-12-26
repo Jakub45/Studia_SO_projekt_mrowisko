@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "../config.hpp"
+#include "../ipc_names.hpp"
 
 
 //klucze do pamieci wspoldzielonych
@@ -61,9 +62,9 @@ template <typename T>
 void init_share_mem(T **variable, bool is_init, int key) {
 
     int shm_id = shmget(
-        key,
+        ipc_key(key),
         sizeof(T),
-        is_init ? IPC_CREAT | 0666 : 0666
+        is_init ? IPC_CREAT | 0600 : 0600
     );
 
     if (shm_id == -1) {

@@ -12,6 +12,8 @@
 #include <signal.h> //sigusr
 #include <sys/socket.h>
 #include <cerrno>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/ipc.h> //usuniecie pamieci wspoldzielonej na koncu
 #include <sys/shm.h>
 #include <sys/sem.h> // semafory
@@ -31,6 +33,24 @@ bool shutdown_timer_started = false;
 
 //--------------------------( MAIN )------------------------------------//
 int main() {
+    // limit procesow uzytkownika musi pomiescic poczatkowa populacje
+    struct rlimit proc_limit;
+    if (getrlimit(RLIMIT_NPROC, &proc_limit) == -1) {
+        perror("getrlimit");
+        return 1;
+    }
+    if (proc_limit.rlim_cur != RLIM_INFINITY && proc_limit.rlim_cur < STARTING_ANTS + 20) {
+        fprintf(stderr, "Za niski limit procesow (ulimit -u = %lu), potrzeba min. %d\n",
+                static_cast<unsigned long>(proc_limit.rlim_cur), STARTING_ANTS + 20);
+        return 1;
+    }
+    if (LockInstance() == -1) {
+        return 1;
+    }
+    if (mkdir("../logs", 0700) == -1 && errno != EEXIST) {
+        perror("mkdir ../logs");
+    }
+
     init_share_mem(&food, 1,SHM_FOOD);
     init_share_mem(&population, 1,SHM_POP);
     init_share_mem(&eggs, 1, SHM_EGGS);
@@ -69,15 +89,22 @@ int main() {
     sig2.sa_handler = sig_handler2;
     sigemptyset(&sig1.sa_mask);
     sigemptyset(&sig2.sa_mask);
-    sigaction(SIGUSR1, &sig1, NULL);
-    sigaction(SIGUSR2, &sig2, NULL);
+    check(sigaction(SIGUSR1, &sig1, NULL), ErrorSource::SOURCE_MAIN_ANTHILL, "sigaction");
+    check(sigaction(SIGUSR2, &sig2, NULL), ErrorSource::SOURCE_MAIN_ANTHILL, "sigaction");
 
     //trzeci sygnal: zawalenie tunelu
     struct sigaction sig3 = {};
     sig3.sa_sigaction = sig_handler_tunnel;
     sig3.sa_flags = SA_SIGINFO;
     sigemptyset(&sig3.sa_mask);
-    sigaction(SIGRTMIN, &sig3, NULL);
+    check(sigaction(SIGRTMIN, &sig3, NULL), ErrorSource::SOURCE_MAIN_ANTHILL, "sigaction");
+
+    struct sigaction sig_quit = {};
+    sig_quit.sa_handler = sig_handler_quit;
+    sigemptyset(&sig_quit.sa_mask);
+    check(sigaction(SIGINT, &sig_quit, NULL), ErrorSource::SOURCE_MAIN_ANTHILL, "sigaction");
+    check(sigaction(SIGTERM, &sig_quit, NULL), ErrorSource::SOURCE_MAIN_ANTHILL, "sigaction");
+    check(sigaction(SIGHUP, &sig_quit, NULL), ErrorSource::SOURCE_MAIN_ANTHILL, "sigaction");
 
     signal(SIGPIPE, SIG_IGN);   // zamkniete TUI nie zabija main
 
@@ -102,27 +129,27 @@ int main() {
     // Utworzenie potoku do TUI
     //obsluga bledu
     if (CreatePipe(tuiPipe) != 0) {
-        close(antPipe[0]);
-        close(antPipe[1]);
+        check(close(antPipe[0]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
+        check(close(antPipe[1]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
         return -1;
     }
     // Utworzenie potoku z TUI
     //obsluga bledu
     if (CreatePipe(tuiToMain) != 0) {
-        close(antPipe[0]);
-        close(antPipe[1]);
-        close(tuiPipe[0]);
-        close(tuiPipe[1]);
+        check(close(antPipe[0]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
+        check(close(antPipe[1]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
+        check(close(tuiPipe[0]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
+        check(close(tuiPipe[1]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
         return -1;
     }
     // Uruchomienie TUI z koncem odczytujacym tuiPipe
     pid_t tuiPid = StartTui(tuiPipe[0],tuiPipe[1],tuiToMain[0],tuiToMain[1]);
     //obsluga bledu
     if (tuiPid == -1) {
-        close(antPipe[0]);
-        close(antPipe[1]);
-        close(tuiPipe[0]);
-        close(tuiPipe[1]);
+        check(close(antPipe[0]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
+        check(close(antPipe[1]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
+        check(close(tuiPipe[0]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
+        check(close(tuiPipe[1]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
         // bez return program szedl dalej z tuiPid == -1, a potem kill(-1, SIGUSR2)
         // i waitpid(-1, ...) dzialaly na WSZYSTKIE procesy uzytkownika
         remove_share_mem(SHM_FOOD);
@@ -132,8 +159,8 @@ int main() {
     }
 
     // main nie potrzebuje wlasnej kopii konca odczytujacego TUI
-    close(tuiPipe[0]);
-    close(tuiToMain[1]);
+    check(close(tuiPipe[0]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
+    check(close(tuiToMain[1]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
 
 
 
@@ -145,7 +172,7 @@ int main() {
     pid_t TunnelPid = -1;
     if (tunnelSocket != -1) {
         TunnelPid = StartTunnel(tunnelSocket, antPipe);
-        close(tunnelSocket);
+        check(close(tunnelSocket), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
     }
 
     // Utworzenie poczatkowych procesow mrowek
@@ -177,7 +204,7 @@ int main() {
     }
 
     // main nie zapisuje bezposrednio do antPipe
-    close(antPipe[1]);
+    check(close(antPipe[1]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
 
     //bufory
     char bufferAnt[256];
@@ -203,9 +230,26 @@ int main() {
         potoki[1].fd = tuiToMain[0];
         potoki[1].events = POLLIN;
 
-        do {
-            pollResult = poll(potoki, 2, 100);
-        } while (pollResult == -1 && errno == EINTR);
+        potoki[0].revents = 0;
+        potoki[1].revents = 0;
+
+        // sygnal przerywa poll, wiec jego obsluga nie czeka
+        pollResult = poll(potoki, 2, shutdown_started ? 100 : 1000);
+        if (pollResult == -1 && errno == EINTR) {
+            pollResult = 0;
+        }
+
+        // Ctrl+C / kill albo awaria tunnel: zamykamy jak po quit
+        if (TunnelPid > 0 && !shutdown_started && waitpid(TunnelPid, NULL, WNOHANG) == TunnelPid) {
+            Error(ErrorType::ERROR_WAITPID, ErrorSource::SOURCE_MAIN_ANTHILL,
+                  "proces tunnel zakonczyl sie niespodziewanie", 0);
+            TunnelPid = -1;
+            quit_signal = 1;
+        }
+        if (quit_signal && !shutdown_started) {
+            char quit[256] = "QUIT\n";
+            messageFromTui(quit, pendingTui, 5, queenPid, pgid);
+        }
 
         if (pollResult == -1) {
             Error(ErrorType::ERROR_POLL, ErrorSource::SOURCE_MAIN_ANTHILL,
@@ -235,7 +279,13 @@ int main() {
         }
 
         if (tunnel_to_close != -1) {
-            close_tunnel(tunnel_to_close);
+            int number = tunnel_to_close;
+            bool closed = close_tunnel(number);
+            messageAnt += std::string(closed ? "TUNNEL_CLOSED " : "TUNNEL_COLLAPSE_IGNORED ")
+                          + std::to_string(number) + "\n";
+            if (TunnelPid > 0) {
+                check(kill(TunnelPid, SIGUSR1), ErrorSource::SOURCE_MAIN_ANTHILL, "kill");
+            }
             tunnel_to_close = -1;
         }
         check_all_tunnels_closed();
@@ -250,7 +300,7 @@ int main() {
                         ssize_t bytesReadAnt = read(antPipe[0], bufferAnt, sizeof(bufferAnt) - 1);
                         if (bytesReadAnt > 0) {
                             data_read = true;
-                            messageAnt = messageFromAnt(bufferAnt, pendingAnt, bytesReadAnt, *population, *food);
+                            messageAnt += messageFromAnt(bufferAnt, pendingAnt, bytesReadAnt, *population, *food);
                         }
                         break;
                     }
@@ -265,7 +315,7 @@ int main() {
                             tui_closed = true;
                             char quit[256] = "QUIT\n";
                             messageFromTui(quit, pendingTui, 5, queenPid, pgid);
-                            close(tuiToMain[0]);
+                            check(close(tuiToMain[0]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
                             tuiToMain[0] = -1;
                         }
                         break;
@@ -275,6 +325,9 @@ int main() {
         }
         if (*granary_volume != last_volume) {
             last_volume = *granary_volume;
+            if (TunnelPid > 0) {
+                check(kill(TunnelPid, SIGUSR1), ErrorSource::SOURCE_MAIN_ANTHILL, "kill");
+            }
             messageAnt += "GRANARY_VOLUME " + std::to_string(last_volume) + "\n";
         }
         // Przekazanie zdarzen do TUI
@@ -295,7 +348,7 @@ int main() {
         if (shutdown_started){
             
             if (TunnelPid > 0) {
-                kill(TunnelPid, SIGUSR2);   // tunnel konczy petle (running = false)
+                check(kill(TunnelPid, SIGUSR2), ErrorSource::SOURCE_MAIN_ANTHILL, "kill");   // tunnel konczy petle (running = false)
             }
             close_simulation(queenPid, tuiPid, processes, data_read);
             if (ants_finished == true){
@@ -338,9 +391,11 @@ int main() {
             }
         }
     }
-    close(tuiToMain[0]);
-    close(antPipe[0]);
-    close(tuiPipe[1]);
+    if (tuiToMain[0] != -1) {   // po Ctrl+Q jest juz zamkniety
+        check(close(tuiToMain[0]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
+    }
+    check(close(antPipe[0]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
+    check(close(tuiPipe[1]), ErrorSource::SOURCE_MAIN_ANTHILL, "close");
 
 
     // Oczekiwanie na zakonczenie mrowek
@@ -377,7 +432,7 @@ int main() {
 
     // Oczekiwanie na zakonczenie tunnel (wczesniej zostawal jako zombie/sierota)
     if (TunnelPid > 0) {
-        kill(TunnelPid, SIGUSR2);
+        check(kill(TunnelPid, SIGUSR2), ErrorSource::SOURCE_MAIN_ANTHILL, "kill");
         int tunnelStatus;
         while (waitpid(TunnelPid, &tunnelStatus, 0) == -1) {
             if (errno == EINTR) {
@@ -397,12 +452,15 @@ int main() {
     remove_share_mem(SHM_TUN1);
     remove_share_mem(SHM_TUN2);
     remove_share_mem(SHM_TUN3);
+    if (unlink(socket_path().c_str()) == -1) {
+        perror("unlink");
+    }
     
     //usuwanie semaforow
-    semctl(sem_food, 0, IPC_RMID);
-    semctl(sem_eggs, 0, IPC_RMID);
-    semctl(sem_population, 0, IPC_RMID);
-    semctl(sem_gran_vol, 0, IPC_RMID);
+    check(semctl(sem_food, 0, IPC_RMID), ErrorSource::SOURCE_MAIN_ANTHILL, "semctl");
+    check(semctl(sem_eggs, 0, IPC_RMID), ErrorSource::SOURCE_MAIN_ANTHILL, "semctl");
+    check(semctl(sem_population, 0, IPC_RMID), ErrorSource::SOURCE_MAIN_ANTHILL, "semctl");
+    check(semctl(sem_gran_vol, 0, IPC_RMID), ErrorSource::SOURCE_MAIN_ANTHILL, "semctl");
 
     std::cout << "Wszystkie procesy zakonczone.\n";
     if (fileLog != NULL) {   // fclose(NULL) to crash, gdy nie udalo sie otworzyc logs.log

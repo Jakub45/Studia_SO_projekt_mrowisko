@@ -10,6 +10,7 @@
 const char* ErrorTypeToString(ErrorType error)
 {
     switch (error) {
+        case ErrorType::ERROR_SYSTEM: return "ERROR_SYSTEM";
         case ErrorType::ERROR_OK: return "ERROR_OK";
         case ErrorType::ERROR_FILE_NOT_FOUND: return "ERROR_FILE_NOT_FOUND";
         case ErrorType::ERROR_PIPE: return "ERROR_PIPE";
@@ -43,6 +44,13 @@ const char* ErrorSourceToString(ErrorSource source)
 }
 
 void Error( ErrorType error, ErrorSource source, const char* comment, int systemError) {
+
+    if (systemError != 0) {
+        errno = systemError;
+        perror(comment != nullptr ? comment : "blad");
+    } else {
+        fprintf(stderr, "%s\n", comment != nullptr ? comment : "blad");
+    }
 
     time_t t = time(NULL);
     struct tm* czas = localtime(&t);

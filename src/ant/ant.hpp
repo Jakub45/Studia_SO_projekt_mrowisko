@@ -32,7 +32,7 @@ int random_generator(std::mt19937& gen, int min, int max);
 
 std::string random_ant_name(std::mt19937& gen);
 
-int ant_foraging(std::mt19937& gen);
+int ant_foraging(std::mt19937& gen, int tunnelFd);
 
 void sig_handler2(int sig);
 

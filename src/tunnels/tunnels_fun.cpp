@@ -51,6 +51,8 @@ void MessageToAnt(int fd, const std::string& message) {
 // --------------------------------------------------
 
 static long next_queue_nr = 0;
+static time_t direction_since[NUM_TUNNELS] = {0};
+static time_t closed_since = 0;
 
 void MessageFromAnt(AntConnection& ant, const char* buffer, ssize_t bytesRead) {
     std::string message(buffer, static_cast<size_t>(bytesRead));
@@ -131,7 +133,6 @@ static bool AllTunnelsClosed() {
 }
 
 void RemoveWaitingTooLong(std::vector<AntConnection>& ants) {
-    static time_t closed_since = 0;
     time_t now = time(NULL);
 
     if (AllTunnelsClosed() && closed_since == 0) {
@@ -181,8 +182,8 @@ static bool SomeoneCanGo(const std::vector<AntConnection>& ants, bool go_in) {
     return taken < *granary_volume && OldestWaiting(ants, Place::WAIT_IN) != -1;
 }
 
-void ControlTunnels(std::vector<AntConnection>& ants) {
-    static time_t direction_since[NUM_TUNNELS] = {0};
+bool ControlTunnels(std::vector<AntConnection>& ants) {
+    bool changed = false;
     time_t now = time(NULL);
 
     for (int i = 0; i < NUM_TUNNELS; i++) {
@@ -202,6 +203,7 @@ void ControlTunnels(std::vector<AntConnection>& ants) {
         if (t->ants_count == 0) {
             if (SomeoneCanGo(ants, other) && (t->move_stop || !SomeoneCanGo(ants, t->open_in))) {
                 t->open_in = other;
+                changed = true;
                 direction_since[i] = now;
             }
             t->move_stop = false;
@@ -215,6 +217,7 @@ void ControlTunnels(std::vector<AntConnection>& ants) {
                     other_served = true;
                 }
             }
+            changed = changed || !other_served || now - direction_since[i] >= DIRECTION_SEC;
             t->move_stop = !other_served || now - direction_since[i] >= DIRECTION_SEC;
         }
 
@@ -227,6 +230,7 @@ void ControlTunnels(std::vector<AntConnection>& ants) {
             ant.tunnel = i;
             ant.since = now;
             t->ants_count++;
+            changed = true;
 
             if (t->open_in) {
                 MessageToAnt(ant.fd, "GO_INSIDE");
@@ -241,4 +245,35 @@ void ControlTunnels(std::vector<AntConnection>& ants) {
         if (ant.place == Place::GRANARY || ant.place == Place::WAIT_OUT) inside++;
     }
     *granary_ants = inside;
+    return changed;
+}
+
+// ile milisekund mozna spac do najblizszego terminu (-1 = tylko na zdarzenie)
+int NextTimeoutMs(const std::vector<AntConnection>& ants) {
+    time_t now = time(NULL);
+    time_t next = 0;
+
+    auto consider = [&](time_t deadline) {
+        if (deadline > now && (next == 0 || deadline < next)) {
+            next = deadline;
+        }
+    };
+
+    for (const AntConnection& ant : ants) {
+        if (ant.place == Place::TUNNEL_IN || ant.place == Place::TUNNEL_OUT) {
+            consider(ant.since + TUNNEL_TRAVEL_SEC);
+        } else if (ant.place == Place::WAIT_IN) {
+            consider(ant.since + TUNNEL_MAX_WAIT_SEC);
+        } else if (ant.place == Place::GRANARY) {
+            consider(ant.leave_at);
+        }
+    }
+    for (int i = 0; i < NUM_TUNNELS; i++) {
+        consider(direction_since[i] + DIRECTION_SEC);
+    }
+    if (closed_since != 0) {
+        consider(closed_since + COLLAPSE_END_SEC);
+    }
+
+    return next == 0 ? -1 : static_cast<int>(next - now) * 1000 + 10;
 }

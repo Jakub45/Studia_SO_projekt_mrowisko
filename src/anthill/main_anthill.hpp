@@ -22,7 +22,10 @@ extern std::vector<pid_t> ant_pids;   // wszystkie zywe mrowki (tez od krolowej)
 extern volatile sig_atomic_t tunnel_to_close;   // -1 = brak zadania
 
 int CreateTunnelSocket();
-void close_tunnel(int number);
+bool close_tunnel(int number);
+int LockInstance();
+extern volatile sig_atomic_t quit_signal;
+void sig_handler_quit(int);
 void check_all_tunnels_closed();
 void sig_handler_tunnel(int, siginfo_t* info, void*);
 
