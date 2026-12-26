@@ -31,6 +31,11 @@ int main(int argc, char* argv[]) {
     init_share_mem(&granary_volume, 0, SHM_GRANARY);
     init_share_mem(&is_queen_alive, 0, SHM_QUEEN_ALIVE);
 
+    init_share_mem(&granary_ants, 0, SHM_GRANARY_ANTS);
+    init_share_mem(&tunnel1, 0, SHM_TUN1);
+    init_share_mem(&tunnel2, 0, SHM_TUN2);
+    init_share_mem(&tunnel3, 0, SHM_TUN3);
+
     //SIGUSR1 i SIGUSR2
     struct sigaction sig1 = {};
     struct sigaction sig2 = {};
@@ -163,16 +168,28 @@ int main(int argc, char* argv[]) {
             "queen_kill        - usmiercenie krolowej.\n"
             "ant_kill (number) - liczba mrowek do usmiercenia.\n"
             "anthill_expansion - Rozbudowa mrowiska (SIGUSR1).\n"
-            "tunnel_collapse   - zawalenie losowego tunelu (SIGUSR2).\n"
+            "anthill_collapse  - osuniecie ziemi, -50%% (SIGUSR2).\n"
+            "tunnel_collapse [nr] - zawalenie tunelu.\n"
         );
 
         // KINGDOM CONDITION
         mvwprintw(kingdom_text, 0, 0, "IS QUEEN ALIVE = %s",  *is_queen_alive ? "true" : "false");
         mvwprintw(kingdom_text, 1, 0, "ANT POPULATION = %d",  *population);
-        mvwprintw(kingdom_text, 2, 0, "GRANARY VOLUME = %d",  *granary_volume);
+        mvwprintw(kingdom_text, 2, 0, "GRANARY VOLUME = %d (w srodku: %d)", *granary_volume, *granary_ants);
         mvwprintw(kingdom_text, 3, 0, "FOOD = %d",            *food);
         mvwprintw(kingdom_text, 4, 0, "EGGS = %d",            *eggs);
-        mvwprintw(kingdom_text, 5, 0, "NUM OF TUNNELS = %d",  num_of_tunnels);
+        wmove(kingdom_text, 5, 0);
+        wprintw(kingdom_text, "TUNNELS:");
+        for (int i = 0; i < NUM_TUNNELS; i++) {
+            Tunnel* t = GetTunnel(i);
+            if (!t->tunnel_open) {
+                wprintw(kingdom_text, " [ZAWALONY]");
+            }
+            else {
+                wprintw(kingdom_text, " [%s %d/%d]", t->open_in ? "IN" : "OUT",
+                        t->ants_count, MAX_CAPACITY);
+            }
+        }
 
         // TERMINAL: historia + linia wpisywania w ostatnim wierszu.
         int th = getmaxy(terminal_text);
@@ -229,8 +246,14 @@ int main(int argc, char* argv[]) {
                 else if (input == "anthill_expansion") {
                     kill(getppid(), SIGUSR1);
                 }
-                else if (input == "tunnel_collapse") {
+                else if (input == "anthill_collapse") {
                     kill(getppid(), SIGUSR2);
+                }
+                else if (input == "tunnel_collapse" ||
+                         sscanf(input.c_str(), "tunnel_collapse %d", &number) == 1) {
+                    union sigval value;
+                    value.sival_int = (input == "tunnel_collapse") ? 0 : number;
+                    sigqueue(getppid(), SIGRTMIN, value);
                 }
                 else {
                     terminal_lines.push_back("command not found");

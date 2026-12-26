@@ -61,12 +61,9 @@ pid_t Ant_born(int i, int antWriteFd, pid_t pgid) {
         std::string antId = std::to_string(i);
         std::string antPath = ExeDir() + "/ant";
 
-        // ant wymaga 2 argumentow: <id> <fd socketu do tunnel>.
-        // Mrowki z jajek nie maja socketu, wiec dostaja "-1".
         execl(antPath.c_str(),
               "ant",
               antId.c_str(),
-              "-1",
               static_cast<char*>(nullptr));
 
         //obsluga bledu

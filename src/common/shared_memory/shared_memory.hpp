@@ -1,7 +1,9 @@
+#pragma once
 #include <sys/shm.h>
 #include <sys/ipc.h>
 #include <cstdio>
 #include <cstdlib>
+#include "../config.hpp"
 
 
 //klucze do pamieci wspoldzielonych
@@ -12,10 +14,13 @@
 #define SHM_QUEEN_ALIVE 1238
 //pojemnosc bufora
 #define MSG_BUF_SIZE    256
-//zmienne statyczne
-#define MAX_POPULATION  2000
-#define STARTING_VOLUME 300
-#define STARTING_ANTS   500
+//klucze semaforow
+#define SEM_FOOD        2234
+#define SEM_EGGS        2235
+#define SEM_POP         2236
+#define SEM_GRAN_VOL    2237
+
+#define SHM_GRANARY_ANTS 1243
 
 #define SHM_TUN1        1239
 #define SHM_TUN2        1240
@@ -27,6 +32,7 @@ struct Tunnel{
     bool open_in = 0; //1 = ruch do srodka, 0 ruch na zewnatrz
     bool tunnel_empty = 0; //0 oznacza pusty, 1 oznacza ze sa mrowki wewnatrz
     bool move_stop = 0; //okresla czy zatrzymany jest ruch w tunelu dla wchodzacych mrowek
+    int ants_count = 0; //ile mrowek jest teraz w tunelu
 
 };
 
@@ -41,6 +47,9 @@ extern int *eggs;
 extern int *population;
 extern int *granary_volume;
 extern int *is_queen_alive;
+extern int *granary_ants; //mrowki w spichlerzu
+
+Tunnel* GetTunnel(int i);  // i = 0..2
 
 //semafory
 extern int sem_food;
@@ -78,7 +87,8 @@ void remove_share_mem(int key);
 void V(int semid);
 void P(int semid);
 
-void init_semaphores();
+void init_semaphores();    // tworzy semafory (main)
+void attach_semaphores();  // podlacza istniejace (krolowa, tunnel)
 
 void P_food();
 void V_food();

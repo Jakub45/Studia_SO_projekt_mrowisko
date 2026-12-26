@@ -14,6 +14,7 @@
 
 #include "../common/error_handler/error_handler.hpp"
 #include "ant.hpp"
+#include "../common/config.hpp"
 
 #include <signal.h>
 
@@ -55,7 +56,7 @@ int main(int argc, char* argv[]) {
 
     std::mt19937 gen(rd());
 
-    if (argc < 3) {
+    if (argc < 2) {
 
         Error(
             ErrorType::ERROR_ARGUMENT,
@@ -71,14 +72,19 @@ int main(int argc, char* argv[]) {
 
     ant.ant_id = std::to_string(std::stoi(argv[1]));
 
-    int tunnelFd = std::stoi(argv[2]);
+    int tunnelFd = connect_tunnel();
+    if (tunnelFd == -1) {
+        return 1;
+    }
 
     ant.ant_name = random_ant_name(gen);
+
+    ant.ant_lifetime = random_generator(gen, ANT_LIFE_MIN, ANT_LIFE_MAX);
 
     cout << "ANT_BORN "
          << ant.ant_id << ", "
          << ant.ant_name
-         << ", rodzi sie!\n" << flush;
+         << ", rodzi sie! (pid " << getpid() << ")\n" << flush;
 
     while (ant.ant_lifetime > 0) {
 
@@ -98,14 +104,8 @@ int main(int argc, char* argv[]) {
                 "FOOD_FOUND " + ant.ant_id
             );
 
-            sleep(random_generator(gen, 1, 8));
-
+            // o wejsciu, wyladunku i wyjsciu decyduje tunnel
             ant.ant_idle = true;
-
-            sendMessage(
-                tunnelFd,
-                "IDLE " + ant.ant_id
-            );
 
             bool released = awaiting(tunnelFd, ant);
 
@@ -119,7 +119,7 @@ int main(int argc, char* argv[]) {
 
     cout << "ANT_DEAD "
          << ant.ant_name
-         << '\n' << flush;
+         << " (pid " << getpid() << ")\n" << flush;
 
     close(tunnelFd);
 

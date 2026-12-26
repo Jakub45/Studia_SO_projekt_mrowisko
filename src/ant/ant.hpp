@@ -39,3 +39,5 @@ void sig_handler2(int sig);
 void sendMessage(int tunnelFd, const std::string& message);
 
 bool awaiting(int tunnelFd, Ant& ant);
+
+int connect_tunnel();

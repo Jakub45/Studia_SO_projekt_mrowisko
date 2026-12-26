@@ -29,6 +29,8 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    attach_semaphores();
+
     //SIGUSR1
     struct sigaction sig1 = {};
     struct sigaction sig2 = {};
@@ -44,7 +46,8 @@ int main(int argc, char* argv[]) {
     int antWriteFd  = atoi(argv[1]);      // tylko dla Ant_born (stdout mrowek)
     pid_t pgid = atoi(argv[2]);           //grupa mrowek
 
-    int num_of_egg = 11;
+    int num_of_egg = STARTING_ANTS + 1;
+    time_t last_lay = time(NULL);
     std::vector<EggData> egg_data;
 
     //glowna petla programu
@@ -62,31 +65,38 @@ int main(int argc, char* argv[]) {
         pfd.revents = 0;
         //int ret = poll(&pfd, 1, 500);
         */
-        P(sem_gran_vol);
-        bool granary_ok = egg_data.size() < static_cast<size_t>(*granary_volume);
-        V(sem_gran_vol);
+        // co LAY_INTERVAL_SEC krolowa sklada porcje jajek
+        if (time(NULL) - last_lay >= LAY_INTERVAL_SEC) {
+            last_lay = time(NULL);
 
-        bool population_ok;
-        P(sem_population);
-        population_ok = *population < MAX_POPULATION;
-        V(sem_population);
+            for (int i = 0; i < EGGS_PER_LAY; i++) {
+                // miejsce w komorze legowej zalezy od pojemnosci mrowiska
+                P(sem_gran_vol);
+                int limit = *granary_volume * NEST_FACTOR;
+                V(sem_gran_vol);
+                if (limit > MAX_POPULATION) {
+                    limit = MAX_POPULATION;
+                }
 
-        bool eggs_ok;
-        P(sem_eggs);
-        eggs_ok = *eggs < MAX_POPULATION;
-        V(sem_eggs);
+                P(sem_population);
+                bool place_ok = *population + static_cast<int>(egg_data.size()) < limit;
+                V(sem_population);
 
-        if (granary_ok && population_ok && eggs_ok) {
-            P(sem_food);
+                if (!place_ok) {
+                    break;
+                }
 
-            bool food_ok = *food >= 10;
-            if (food_ok) {
-                *food -= 10;
-            }
+                P(sem_food);
+                bool food_ok = *food >= FOOD_PER_EGG;
+                if (food_ok) {
+                    *food -= FOOD_PER_EGG;
+                }
+                V(sem_food);
 
-            V(sem_food);
+                if (!food_ok) {
+                    break;
+                }
 
-            if (food_ok) {
                 egg_data.push_back(egg_incubator(num_of_egg));
                 num_of_egg++;
 
@@ -99,7 +109,7 @@ int main(int argc, char* argv[]) {
         
         // sprawdzenie, czy jakies jajko sie wyklulo
         for (size_t i = 0; i < egg_data.size(); ) {
-            if (egg_ready(egg_data[i], 5)) { //zmiana z 30 sekund na 5 sekund
+            if (egg_ready(egg_data[i], HATCH_SEC)) {
                 pid_t antPid = Ant_born(egg_data[i].id, antWriteFd, pgid);
                 P(sem_eggs);
                 (*eggs)--;;
@@ -126,7 +136,9 @@ int main(int argc, char* argv[]) {
         if (result == -1 && errno != EINTR && errno != ECHILD) {
             Error(ErrorType::ERROR_WAITPID, ErrorSource::SOURCE_ANT_QUEEN,
                 "Blad waitpid czyszczacy procesy mrowek", errno );
-        }   
+        }
+
+        usleep(100000);   // bez tego petla zajmuje caly rdzen
     }
 
     *is_queen_alive = 0;

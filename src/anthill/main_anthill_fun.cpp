@@ -17,6 +17,9 @@
 #include <poll.h>
 #include <signal.h> //sigusr
 #include <sys/socket.h>
+#include <fcntl.h>
+#include <algorithm>
+#include "../common/tunnel_socket.hpp"
 
 #include "../common/error_handler/error_handler.hpp"
 #include "../common/shared_memory/shared_memory.hpp" // klucze do pamieci wspoldzielonej
@@ -30,20 +33,59 @@
 
 //--------------------------(funkcje)----------------------------------//
 
+std::vector<pid_t> ant_pids;
+volatile sig_atomic_t tunnel_to_close = -1;
+
+// SIGUSR1: rozbudowa mrowiska, najwyzej do 2*K
 void sig_handler1(int){
-    if (*granary_volume == (MAX_POPULATION * 2)){
+    *granary_volume = *granary_volume * 2;
+    if (*granary_volume > 2 * STARTING_VOLUME) {
+        *granary_volume = 2 * STARTING_VOLUME;
+    }
+}
+// SIGUSR2: osuniecie ziemi, zostaje polowa miejsca (minimum 1)
+void sig_handler2(int) {
+    *granary_volume = *granary_volume / 2;
+    if (*granary_volume < 1) {
+        *granary_volume = 1;
+    }
+}
+// SIGRTMIN: zawalenie tunelu, numer w si_value (0 = dowolny)
+void sig_handler_tunnel(int, siginfo_t* info, void*) {
+    tunnel_to_close = info->si_value.sival_int;
+}
+
+void close_tunnel(int number) {
+    int open_count = 0;
+    for (int i = 0; i < NUM_TUNNELS; i++) {
+        if (GetTunnel(i)->tunnel_open) open_count++;
+    }
+    if (open_count <= MIN_OPEN_TUNNELS) {
         return;
     }
-    else if (*granary_volume <= MAX_POPULATION ){
-        *granary_volume = *granary_volume * 2;
+
+    // numer 0: pierwszy otwarty
+    for (int i = 0; i < NUM_TUNNELS; i++) {
+        if (GetTunnel(i)->tunnel_open && (number == 0 || number == i + 1)) {
+            GetTunnel(i)->tunnel_open = false;
+            return;
+        }
     }
-    else
-        *granary_volume = (MAX_POPULATION * 2);
-    return;
 }
-void sig_handler2(int) {
-    //dorobic obsluge zmniejszenia mrowiska o polowe
-    return;
+
+// gdy wszystkie wejscia zawalone, po czasie ginie krolowa
+void check_all_tunnels_closed() {
+    static time_t closed_since = 0;
+
+    for (int i = 0; i < NUM_TUNNELS; i++) {
+        if (GetTunnel(i)->tunnel_open) return;
+    }
+    if (closed_since == 0) {
+        closed_since = time(NULL);
+    }
+    if (time(NULL) - closed_since >= COLLAPSE_END_SEC) {
+        *is_queen_alive = 0;
+    }
 }
 
 // Zwraca katalog, w ktorym lezy uruchomiony program
@@ -111,72 +153,46 @@ int CreatePipe(int (&pipeFd)[2]) {
 
 
 
-pid_t StartTunnel(
-    int tunnelPipeOut[2],
-    int tunnelPipeIn[2],
-    const std::vector<AntChannel>& ants,
-    int foodSem
-) {
+// Gniazdo powstaje przed mrowkami, zeby mialy sie z czym polaczyc
+int CreateTunnelSocket() {
+    int fd = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    sockaddr_un address;
+    socklen_t length = tunnel_address(address);
+
+    if (fd == -1 ||
+        fcntl(fd, F_SETFD, FD_CLOEXEC) == -1 ||   // mrowki go nie dziedzicza
+        bind(fd, reinterpret_cast<sockaddr*>(&address), length) == -1 ||
+        listen(fd, SOMAXCONN) == -1) {
+        Error(ErrorType::ERROR_SOCKET, ErrorSource::SOURCE_MAIN_ANTHILL,
+              "blad gniazda tunnel", errno);
+        return -1;
+    }
+    return fd;
+}
+
+pid_t StartTunnel(int listenFd, int antPipe[2]) {
 
     pid_t pid = fork();
 
     if (pid == -1) {
-
-        Error(
-            ErrorType::ERROR_FORK,
-            ErrorSource::SOURCE_MAIN_ANTHILL,
-            "Blad tworzenia procesu tunnel",
-            errno
-        );
-
+        Error(ErrorType::ERROR_FORK, ErrorSource::SOURCE_MAIN_ANTHILL,
+              "Blad tworzenia procesu tunnel", errno);
         return -1;
     }
 
     if (pid == 0) {
-
-        // Tunnel nie korzysta juz z pipe.
-        close(tunnelPipeOut[0]);
-        close(tunnelPipeOut[1]);
-
-        close(tunnelPipeIn[0]);
-        close(tunnelPipeIn[1]);
+        fcntl(listenFd, F_SETFD, 0);       // tunnel dziedziczy gniazdo
+        close(antPipe[0]);
+        dup2(antPipe[1], STDOUT_FILENO);   // zdarzenia ida do main jak od mrowek
+        close(antPipe[1]);
 
         std::string path = ExeDir() + "/tunnel";
+        std::string fd = std::to_string(listenFd);
 
-        std::vector<std::string> arguments;
+        execl(path.c_str(), "tunnel", fd.c_str(), static_cast<char*>(nullptr));
 
-        arguments.push_back(path);
-
-        // Identyfikator semafora.
-        arguments.push_back(std::to_string(foodSem));
-
-        // Deskryptory socketow wszystkich mrowek.
-        for (const auto& ant : ants) {
-
-            arguments.push_back(
-                std::to_string(ant.id) + ":" +
-                std::to_string(ant.pid) + ":" +
-                std::to_string(ant.fd)
-            );
-        }
-
-        std::vector<char*> argv;
-
-        for (auto& arg : arguments) {
-            argv.push_back(arg.data());
-        }
-
-        argv.push_back(nullptr);
-
-        execv(path.c_str(), argv.data());
-
-        Error(
-            ErrorType::ERROR_EXEC,
-            ErrorSource::SOURCE_MAIN_ANTHILL,
-            "Blad uruchomienia procesu tunnel",
-            errno
-        );
-
+        Error(ErrorType::ERROR_EXEC, ErrorSource::SOURCE_MAIN_ANTHILL,
+              "Blad uruchomienia procesu tunnel", errno);
         _exit(1);
     }
 
@@ -213,7 +229,7 @@ pid_t Queen_born(int antWriteFd, int antPipeReadFd,pid_t pgid) {
 
 
 //--------------------( Tworzenie procesu mrowki )--------------------//
-pid_t Ant_born(int i, int antPipe[2], int antSocket[2], pid_t pgid) {
+pid_t Ant_born(int i, int antPipe[2], pid_t pgid) {
     pid_t pid = fork();
 
     // Obsługa błędu fork()
@@ -234,8 +250,6 @@ pid_t Ant_born(int i, int antPipe[2], int antSocket[2], pid_t pgid) {
         // a wtedy kill(-pgid, SIGUSR2) nie dochodzilo do mrowek.
         setpgid(0, pgid);
 
-        // Mrówka nie potrzebuje końca socketu należącego do tunnel.
-        close(antSocket[0]);
         // Mrówka nie czyta z antPipe.
         close(antPipe[0]);
 
@@ -254,14 +268,12 @@ pid_t Ant_born(int i, int antPipe[2], int antSocket[2], pid_t pgid) {
 
         // Przygotowanie argumentów dla programu ant.
         std::string antId = std::to_string(i);
-        std::string socketFd = std::to_string(antSocket[1]);
         std::string antPath = ExeDir() + "/ant";
 
         execl(
             antPath.c_str(),
             "ant",
             antId.c_str(),
-            socketFd.c_str(),
             static_cast<char*>(nullptr)
         );
 
@@ -276,10 +288,6 @@ pid_t Ant_born(int i, int antPipe[2], int antSocket[2], pid_t pgid) {
         _exit(static_cast<int>(ErrorType::ERROR_EXEC));
     }
     // Proces rodzica: main.
-    // Rodzic zachowuje antSocket[0], ponieważ przekaże go tunnel.
-    // Zamykamy koniec należący do mrówki.
-    close(antSocket[1]);
-
     return pid;
 }
 
@@ -330,12 +338,21 @@ std::string messageFromAnt(char buffer[256], std::string& pending, ssize_t bytes
         std::string type = event.substr(0, event.find(' '));
 
         // --- od mrowek ---
+        // pid mrowki jest na koncu linii: (pid N)
+        int ant_pid = 0;
+        std::size_t pid_pos = event.find("(pid ");
+        if (pid_pos != std::string::npos) {
+            sscanf(event.c_str() + pid_pos, "(pid %d)", &ant_pid);
+        }
+
         if (type == "ANT_BORN") {
+            ant_pids.push_back(ant_pid);
             P(sem_population);
             population++;
             V(sem_population);
         }
         else if (type == "ANT_DEAD") {
+            ant_pids.erase(std::remove(ant_pids.begin(), ant_pids.end(), ant_pid), ant_pids.end());
             P(sem_population);
             population--;
             V(sem_population);
@@ -385,6 +402,11 @@ std::string messageFromTui(char buffer[256],std::string& pending, ssize_t bytesR
                 }
             }
 
+            // mrowki od krolowej, ktore nie trafily do grupy
+            for (pid_t ant : ant_pids) {
+                if (ant > 0) kill(ant, SIGUSR2);
+            }
+
             shutdown_started = true;
         }
         else if (typeTui == "QUEEN_KILL") {
@@ -400,7 +422,9 @@ std::string messageFromTui(char buffer[256],std::string& pending, ssize_t bytesR
 
             if (sscanf(event.c_str(), "ANT_KILL %d", &number) == 1) {
 
-                //
+                for (std::size_t i = 0; i < ant_pids.size() && static_cast<int>(i) < number; i++) {
+                    if (ant_pids[i] > 0) kill(ant_pids[i], SIGUSR2);
+                }
             }
         }
 
@@ -478,29 +502,3 @@ void close_simulation(pid_t queenPid, pid_t tuiPid, std::vector<pid_t> processes
         tui_finished = true;
     }
 }
-
-//---------------(funkcja przekazujaca wartosc granary_volume do tunnel)------------------//
-void message_to_tunnel(int tunWriteFd, int granary_volume) {
-
-    std::size_t sent = 0;
-    while (sent < sizeof(granary_volume)) {
-        ssize_t bytesWritten = write(tunWriteFd, &granary_volume, sizeof(granary_volume));
-
-        if (bytesWritten > 0) {
-            sent += static_cast<std::size_t>(bytesWritten);
-        }
-        else if (bytesWritten == -1 && errno == EINTR) {
-            continue;
-        }
-        else {
-            Error(ErrorType::ERROR_WRITE,
-                  ErrorSource::SOURCE_MAIN_ANTHILL,
-                  "Blad wysylania danych condition do tunnel",
-                  errno);
-            break;
-        }
-    }
-}
-
-
-

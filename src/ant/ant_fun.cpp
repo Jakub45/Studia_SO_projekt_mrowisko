@@ -13,6 +13,8 @@
 
 #include "../common/error_handler/error_handler.hpp" // obsluga bledow
 #include "ant.hpp"
+#include "../common/config.hpp"
+#include "../common/tunnel_socket.hpp"
 #include <signal.h> //sigusr
 
 using namespace std;
@@ -32,12 +34,12 @@ std::string random_ant_name(std::mt19937& gen) {
 }
 
 int ant_foraging(std::mt19937& gen) {
-    int k = random_generator(gen, 1, 4); //losowosc znalezienia
-    int time = random_generator(gen, 3,10); //losowosc czasu szukania
+    int k = random_generator(gen, 1, 100); //losowosc znalezienia
+    int time = random_generator(gen, SEARCH_MIN_SEC, SEARCH_MAX_SEC); //losowosc czasu szukania
     struct timespec req = {time, 0};
     nanosleep(&req, nullptr); //czekaj time sekund (nanosleep pozwala zatrzymac sen w przypadku SIGUSR2)
     if (!stop){ //sprawdzenie flagi (SIGUSR2)
-        if (k % 4 == 0) {
+        if (k <= FIND_CHANCE) {
             return 1; // znaleziono pozywienie
         }
         return 0; // nie znaleziono pozywienia
@@ -103,7 +105,7 @@ bool awaiting(int tunnelFd, Ant& ant) {
     pfd.events = POLLIN;
 
     while (!stop && ant.ant_idle) {
-        int result = poll(&pfd, 1, 30000);
+        int result = poll(&pfd, 1, 1000);
 
         if (result == -1) {
             if (errno == EINTR) {
@@ -130,10 +132,28 @@ bool awaiting(int tunnelFd, Ant& ant) {
                 ant.ant_idle = false;
                 return true;
             }
+            if (message == "TIMEOUT") {
+                cout << "ANT_TIMEOUT " << ant.ant_name << '\n' << flush;
+                return false;
+            }
             if (message == "GO_INSIDE") {
                 ant.ant_idle = true;
             }
         }
     }
     return false;
+}
+
+// Polaczenie z procesem tunnel (kazda mrowka, takze od krolowej)
+int connect_tunnel() {
+    int fd = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    sockaddr_un address;
+    socklen_t length = tunnel_address(address);
+
+    if (fd == -1 || connect(fd, reinterpret_cast<sockaddr*>(&address), length) == -1) {
+        Error(ErrorType::ERROR_SOCKET, ErrorSource::SOURCE_ANT,
+              "blad polaczenia z tunnel", errno);
+        return -1;
+    }
+    return fd;
 }

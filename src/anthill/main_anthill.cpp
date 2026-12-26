@@ -37,6 +37,14 @@ int main() {
     init_share_mem(&granary_volume, 1, SHM_GRANARY);
     init_share_mem(&is_queen_alive, 1, SHM_QUEEN_ALIVE);
 
+    init_share_mem(&granary_ants, 1, SHM_GRANARY_ANTS);
+    init_share_mem(&tunnel1, 1, SHM_TUN1);
+    init_share_mem(&tunnel2, 1, SHM_TUN2);
+    init_share_mem(&tunnel3, 1, SHM_TUN3);
+    for (int i = 0; i < NUM_TUNNELS; i++) {
+        GetTunnel(i)->open_in = 1;
+    }
+
     init_semaphores();
 
     *food = 0;
@@ -49,8 +57,6 @@ int main() {
     int antPipe[2];
     int tuiPipe[2];
     int tuiToMain[2];
-    int tunnelPipeIn[2];
-    int tunnelPipeOut[2];
 
     bool running = true;
     int pollResult;
@@ -65,6 +71,15 @@ int main() {
     sigemptyset(&sig2.sa_mask);
     sigaction(SIGUSR1, &sig1, NULL);
     sigaction(SIGUSR2, &sig2, NULL);
+
+    //trzeci sygnal: zawalenie tunelu
+    struct sigaction sig3 = {};
+    sig3.sa_sigaction = sig_handler_tunnel;
+    sig3.sa_flags = SA_SIGINFO;
+    sigemptyset(&sig3.sa_mask);
+    sigaction(SIGRTMIN, &sig3, NULL);
+
+    signal(SIGPIPE, SIG_IGN);   // zamkniete TUI nie zabija main
 
 
     //------------otwarcie pliku do zapisu logow----------------//
@@ -100,31 +115,6 @@ int main() {
         close(tuiPipe[1]);
         return -1;
     }
-    if (CreatePipe(tunnelPipeIn) != 0){
-        close(tuiToMain[0]);
-        close(tuiToMain[1]);
-        close(antPipe[0]);
-        close(antPipe[1]);
-        close(tuiPipe[0]);
-        close(tuiPipe[1]);
-        return -1;
-    }
-    if (CreatePipe(tunnelPipeOut) != 0){
-        close(tunnelPipeIn[0]);
-        close(tunnelPipeIn[1]);
-        close(tuiToMain[0]);
-        close(tuiToMain[1]);
-        close(antPipe[0]);
-        close(antPipe[1]);
-        close(tuiPipe[0]);
-        close(tuiPipe[1]);
-        return -1;
-    }
-
-
-
-
-
     // Uruchomienie TUI z koncem odczytujacym tuiPipe
     pid_t tuiPid = StartTui(tuiPipe[0],tuiPipe[1],tuiToMain[0],tuiToMain[1]);
     //obsluga bledu
@@ -149,21 +139,20 @@ int main() {
 
 
     std::vector<pid_t> processes;
-    std::vector<AntChannel> antChannels;
+
+    // Uruchomienie tunnel
+    int tunnelSocket = CreateTunnelSocket();
+    pid_t TunnelPid = -1;
+    if (tunnelSocket != -1) {
+        TunnelPid = StartTunnel(tunnelSocket, antPipe);
+        close(tunnelSocket);
+    }
 
     // Utworzenie poczatkowych procesow mrowek
     for (int i = 1; i <= STARTING_ANTS; ++i) {
-        int antSocket[2];
-
-        if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, antSocket) == -1) {
-            Error(ErrorType::ERROR_SOCKET, ErrorSource::SOURCE_MAIN_ANTHILL, 
-            "blad socket dla mrowek", errno);
-        }
-
-        pid_t pid = Ant_born(i, antPipe, antSocket, pgid);
+        pid_t pid = Ant_born(i, antPipe, pgid);
 
         if (pid == -1) {
-            close(antSocket[0]);
             continue;
         }
 
@@ -178,27 +167,13 @@ int main() {
         }
 
         processes.push_back(pid);
-
-        antChannels.push_back({i,pid,antSocket[0]});
     }
-
-    
-    // Uruchemienie tunnel
-    pid_t TunnelPid = StartTunnel(tunnelPipeOut, tunnelPipeIn, antChannels, sem_food );
-    close(tunnelPipeOut[1]);
-    close(tunnelPipeIn[0]);   // main tylko pisze do tunnel
-    for (const auto& ant : antChannels) {
-        close(ant.fd);
-    }
-    
 
     // Utworzenie procesu krolowej
+    *is_queen_alive = 1;   // przed fork, inaczej krolowa moze zobaczyc 0
     pid_t queenPid = Queen_born(antPipe[1], antPipe[0], pgid);
     if (queenPid == -1) {
         *is_queen_alive = 0;
-    }
-    else{
-        *is_queen_alive = 1;
     }
 
     // main nie zapisuje bezposrednio do antPipe
@@ -211,6 +186,9 @@ int main() {
     std::string pendingAnt;
     std::string pendingTui;
     std::string pendingEnvironment;
+
+    int last_volume = *granary_volume;
+    bool tui_closed = false;
 
     //glowna petla programu
     while (running) {
@@ -256,10 +234,16 @@ int main() {
             }
         }
 
+        if (tunnel_to_close != -1) {
+            close_tunnel(tunnel_to_close);
+            tunnel_to_close = -1;
+        }
+        check_all_tunnels_closed();
+
         bool data_read = false;
 
         for (int i = 0; i < 2; i++) {
-            if (potoki[i].revents & POLLIN) {
+            if (potoki[i].revents & (POLLIN | (i == 1 ? POLLHUP : 0))) {
                 switch (i) {
                     //wiadomosc od mrowek
                     case 0: {
@@ -276,10 +260,22 @@ int main() {
                         if (bytesReadTui > 0) {
                             messageFromTui(bufferTui, pendingTui, bytesReadTui, queenPid, pgid) ;
                         }
+                        else if (bytesReadTui == 0 && !tui_closed) {
+                            // TUI zamkniete (np. Ctrl+Q): konczymy jak po quit
+                            tui_closed = true;
+                            char quit[256] = "QUIT\n";
+                            messageFromTui(quit, pendingTui, 5, queenPid, pgid);
+                            close(tuiToMain[0]);
+                            tuiToMain[0] = -1;
+                        }
                         break;
                     }   
                 }
             }
+        }
+        if (*granary_volume != last_volume) {
+            last_volume = *granary_volume;
+            messageAnt += "GRANARY_VOLUME " + std::to_string(last_volume) + "\n";
         }
         // Przekazanie zdarzen do TUI
         std::size_t start = 0;
@@ -291,7 +287,9 @@ int main() {
             if (event.empty()) {
                 continue;
             }
-            event_to_tui(tuiPipe[1], event);
+            if (!tui_closed) {
+                event_to_tui(tuiPipe[1], event);
+            }
             saveLogs(fileLog, event);
         }
         if (shutdown_started){
@@ -343,7 +341,6 @@ int main() {
     close(tuiToMain[0]);
     close(antPipe[0]);
     close(tuiPipe[1]);
-    close(tunnelPipeIn[1]);   // tunnel dostaje EOF
 
 
     // Oczekiwanie na zakonczenie mrowek
@@ -379,7 +376,6 @@ int main() {
 
 
     // Oczekiwanie na zakonczenie tunnel (wczesniej zostawal jako zombie/sierota)
-    /*
     if (TunnelPid > 0) {
         kill(TunnelPid, SIGUSR2);
         int tunnelStatus;
@@ -390,13 +386,17 @@ int main() {
             break;
         }
     }
-    */
 
     // sprzatanie pamieci wspoldzielonej (inaczej kolejne uruchomienie dziedziczy stare wartosci)
     remove_share_mem(SHM_FOOD);
     remove_share_mem(SHM_POP);
     remove_share_mem(SHM_EGGS);
     remove_share_mem(SHM_GRANARY);
+    remove_share_mem(SHM_QUEEN_ALIVE);
+    remove_share_mem(SHM_GRANARY_ANTS);
+    remove_share_mem(SHM_TUN1);
+    remove_share_mem(SHM_TUN2);
+    remove_share_mem(SHM_TUN3);
     
     //usuwanie semaforow
     semctl(sem_food, 0, IPC_RMID);

@@ -8,6 +8,7 @@
 #include <stdlib.h> //do pamieci wspoldzielonej
 
 #include <sys/sem.h> // semafory
+#include <cerrno>
 #include "shared_memory.hpp"
 
 Tunnel* tunnel1 = nullptr;
@@ -20,6 +21,13 @@ int *eggs = nullptr;
 int *population = nullptr;
 int *granary_volume = nullptr;
 int *is_queen_alive = nullptr;
+int *granary_ants = nullptr;
+
+Tunnel* GetTunnel(int i) {
+    if (i == 0) return tunnel1;
+    if (i == 1) return tunnel2;
+    return tunnel3;
+}
 
 
 int sem_food;
@@ -28,10 +36,10 @@ int sem_population;
 int sem_gran_vol;
 
 void init_semaphores() {
-    sem_food = semget(IPC_PRIVATE, 1, IPC_CREAT | 0666);
-    sem_eggs = semget(IPC_PRIVATE, 1, IPC_CREAT | 0666);
-    sem_population = semget(IPC_PRIVATE, 1, IPC_CREAT | 0666);
-    sem_gran_vol = semget(IPC_PRIVATE, 1, IPC_CREAT | 0666);
+    sem_food = semget(SEM_FOOD, 1, IPC_CREAT | 0666);
+    sem_eggs = semget(SEM_EGGS, 1, IPC_CREAT | 0666);
+    sem_population = semget(SEM_POP, 1, IPC_CREAT | 0666);
+    sem_gran_vol = semget(SEM_GRAN_VOL, 1, IPC_CREAT | 0666);
 
     if (sem_food == -1 || sem_eggs == -1 || sem_population == -1 || sem_gran_vol == -1) {
         perror("semget");
@@ -44,20 +52,32 @@ void init_semaphores() {
     semctl(sem_gran_vol, 0, SETVAL, 1);
 }
 
+void attach_semaphores() {
+    sem_food = semget(SEM_FOOD, 1, 0666);
+    sem_eggs = semget(SEM_EGGS, 1, 0666);
+    sem_population = semget(SEM_POP, 1, 0666);
+    sem_gran_vol = semget(SEM_GRAN_VOL, 1, 0666);
+
+    if (sem_food == -1 || sem_eggs == -1 || sem_population == -1 || sem_gran_vol == -1) {
+        perror("semget");
+        exit(1);
+    }
+}
+
 void V(int semid) {
     struct sembuf op;
     op.sem_num = 0;  // numer semafora
     op.sem_op = 1;  
-    op.sem_flg = 0;
-    semop(semid, &op, 1);
+    op.sem_flg = SEM_UNDO;
+    while (semop(semid, &op, 1) == -1 && errno == EINTR) {}
 }
 
 void P(int semid) {
     struct sembuf op;
     op.sem_num = 0;
     op.sem_op = -1;  
-    op.sem_flg = 0;
-    semop(semid, &op, 1);
+    op.sem_flg = SEM_UNDO;
+    while (semop(semid, &op, 1) == -1 && errno == EINTR) {}
 }
 
 void P_food() {

@@ -1,5 +1,10 @@
 #pragma once
 #include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <string>
+#include <vector>
+#include <sys/types.h>
 
 
 
@@ -13,17 +18,19 @@ extern bool ants_finished;
 extern bool queen_finished;
 extern bool tui_finished;
 
-struct AntChannel {
-    int id;
-    pid_t pid;
-    int fd;
-};
+extern std::vector<pid_t> ant_pids;   // wszystkie zywe mrowki (tez od krolowej)
+extern volatile sig_atomic_t tunnel_to_close;   // -1 = brak zadania
+
+int CreateTunnelSocket();
+void close_tunnel(int number);
+void check_all_tunnels_closed();
+void sig_handler_tunnel(int, siginfo_t* info, void*);
 
 std::string ExeDir();
 int CreatePipe(int (&pipeFd)[2]);
-pid_t StartTunnel( int tunnelPipeOut[2], int tunnelPipeIn[2], const std::vector<AntChannel>& ants, int foodSem);
+pid_t StartTunnel(int listenFd, int antPipe[2]);
 pid_t Queen_born(int antWriteFd, int antPipeReadFd,pid_t pgid);
-pid_t Ant_born(int i, int antPipe[2],int antSocket[2],pid_t pgid);
+pid_t Ant_born(int i, int antPipe[2],pid_t pgid);
 pid_t StartTui(int readFd, int writeFd, int commandReadFd, int commandWriteFd);
 
 void saveLogs(FILE* fileLog, const std::string& text);
@@ -33,7 +40,6 @@ void event_to_tui(int tuiWriteFd, const std::string& event);
 
 void condition_to_tui(int tuiWriteFd, int queen, int tun);
 void message_to_queen(int population, int granary_volume, int food, int max_population, int queenWriteFd, int laid_seen);
-void message_to_tunnel(int tunWriteFd, int granary_volume);
 
 void close_simulation(pid_t queenPid, pid_t tuiPid, std::vector<pid_t> processes, bool data_read);
 
