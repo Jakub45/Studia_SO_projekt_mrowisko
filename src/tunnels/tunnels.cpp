@@ -124,6 +124,10 @@ int main(int argc, char* argv[]) {
             ssize_t bytesRead = recv(ants[i - 1].fd, buffer, sizeof(buffer), 0);
 
             if (bytesRead <= 0) {   // mrowka zakonczyla dzialanie
+                if (ants[i - 1].tunnel != -1) {   // zginela w srodku tunelu (ant_kill)
+                    cout << "TUNNEL_LEFT ant " << ants[i - 1].id
+                         << " T" << ants[i - 1].tunnel + 1 << '\n' << flush;
+                }
                 check(close(ants[i - 1].fd), ErrorSource::SOURCE_TUNNEL, "close");
                 ants.erase(ants.begin() + (i - 1));
                 continue;
