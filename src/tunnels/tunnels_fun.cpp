@@ -39,10 +39,9 @@ void MessageToAnt(int fd, const std::string& message) {
         MSG_NOSIGNAL
     );
 
-    if (result == -1) {
+    // mrowka mogla wlasnie zakonczyc dzialanie (quit, ant_kill): to nie jest blad
+    if (result == -1 && errno != EPIPE && errno != ECONNRESET) {
         Error(ErrorType::ERROR_WRITE, ErrorSource::SOURCE_TUNNEL, "send do Ant", errno);
-    }
-    else if (static_cast<size_t>(result) != message.size()) {
     }
 }
 
